@@ -33,8 +33,8 @@ This document maps the **Arquette Digital CA Firm OS Developer Blueprint** to th
 | §5 Growth: website → chatbot → CRM | `pages/site` (enquiry form with consent, honeypot, timing check; chatbot hand-off), `api/leads.js` (idempotency, dedupe, rate limit, round-robin routing, SLA), `pages/leads` |
 | §6 Lead → client conversion | `leads.convert`: one transaction creates entity, contacts, engagement, compliance obligations, tasks, document requests and a portal invite; the lead and its attribution are kept |
 | §7 Work & task status model | `domain/tasks.js` (statuses, review chain senior → manager → CA, maker-checker, client OTP approval, filing evidence); `pages/work` (list, Kanban, review queue, templates), Focus Mode |
-| §8 Accounting engine | `domain/ledger.js` (double entry in paise, posting rules, reversal-only corrections, period lock, year-end close, TB / P&L / BS / cash flow / ageing), `gst.js`, `gst2b.js`, `bankrec.js`, `anomalies.js`; `pages/accounting/*` |
-| §9 Compliance | `domain/compliance.js` (versioned rule sets with effective dates → obligations; audited overrides); `pages/compliance` (calendar heatmap, filterable list, rule sets) |
+| §8 Accounting engine | `domain/ledger.js` (double entry in paise, posting rules, reversal-only corrections, period lock, year-end close, TB / P&L / BS / cash flow / ageing), `gst.js`, `gst2b.js`, `bankrec.js`, `anomalies.js`, `trade.js` (FIFO invoice settlement, estimates/POs/recurring templates, item ledger, TDS register); `pages/accounting/*` incl. Sales, Purchases, Inventory, TDS |
+| §9 Compliance | `domain/compliance.js` (versioned rule sets with effective dates → obligations; audited overrides); `pages/compliance` (calendar heatmap, filterable list, rule sets, ITR / TDS / ROC worklists, filings register); audit files in `domain/audit.js` + `api/audit.js` + `pages/compliance/Audit.jsx` |
 | §10 Documents, portal, communication | `api/docs.js` (requests, quarantine + scan, review, versioning, nudge engine with dedupe + escalation, signed links); `pages/documents`, `pages/portal` (magic link + OTP, camera upload with SHA-256, approvals, UPI pay, messages); WhatsApp only with recorded consent |
 | §11 People | `api/people.js`, `domain/people.js` (attendance and corrections, leave, timesheets, workload model); `pages/people` (heatmap, approvals, exit handover with second-person sign-off) |
 | §12 Dashboards | `pages/home/*` (Partner Executive Radar, Manager desk, Staff "Today", reviewer / billing / HR / support homes); bento layout saved per user; every KPI clickable, shows "Updated" time and applied filters |
@@ -54,13 +54,14 @@ Method names map one-to-one to endpoints. The calling user becomes the authentic
 | Module | Methods (proposed route) |
 |---|---|
 | leads | `createPublic` (POST /public/leads, domain-verified, idempotency key), `create`, `setStage`, `assign`, `addNote`, `sendProposal`, `acceptProposal`, `markLost`, `convert` (POST /leads/:id/convert) |
-| clients | `create`, `update`, `addGstin`, `revealId` / `revealSecret` (POST, logged), `sendMagicLink`, `sendMessage`, `setConsent` |
+| clients | `create`, `update`, `addGstin`, `revealId` / `revealSecret` (POST, logged), `sendMagicLink`, `sendMessage`, `setConsent`, `addEngagement` (POST /clients/:id/engagements), `endEngagement` |
 | work | `create`, `transition` (POST /tasks/:id/transitions), `toggleChecklist`, `comment`, `checkAssignment`, `reassign`, `recordClientApproval`, `overrideDue` |
-| accounting | `createVoucher`, `updateDraft`, `submit`, `approve`, `post`, `approveAndPost`, `reject`, `reverse`, `deleteDraft`, `createAccount`, `lock`, `reopen`, `closeYear`, `autoMatch`, `match`, `unmatch`, `previewImport`, `importStatement`, `voucherFromStatement`, `markReconciled` (all under /clients/:id/books/...) |
+| accounting | `createVoucher`, `updateDraft`, `submit`, `approve`, `post`, `approveAndPost`, `reject`, `reverse`, `deleteDraft`, `createAccount`, `lock`, `reopen`, `closeYear`, `autoMatch`, `match`, `unmatch`, `previewImport`, `importStatement`, `voucherFromStatement`, `markReconciled`, `createParty`, `setCreditDays`, `saveDoc`, `setDocStatus`, `convertDoc`, `runRecurring` (scheduled job), `createItem`, `stockAdjust` (all under /clients/:id/books/...) |
+| audit | `create`, `setPlanning`, `toggleStep`, `addWorkpaper`, `reviewWorkpaper`, `resubmitWorkpaper`, `addSample`, `raiseFinding`, `updateFinding`, `signoff` (all under /audit-files/:id/...) |
 | docs | `request`, `upload` (→ quarantine), `finishScan` (scanner callback), `review`, `runNudges` (scheduled job), `setExpiry`, `downloadLink` |
 | billing | `createInvoice`, `updateDraft`, `approveInvoice`, `recordPayment`, `voidInvoice`, `sendReminder`, `logExtra`, `reviewExtra`, `recordClientApprovalExtra`, `extraToInvoice` |
 | people | `checkIn`, `checkOut`, `requestCorrection`, `decideCorrection`, `requestLeave`, `decideLeave`, `logTime`, `deleteTime`, `submitWeek`, `approveTime`, `handover`, `updateHandoverChecklist`, `signoffHandover` |
-| admin | `updateBrand`, `updateUser`, `updateSetting`, `updateSitePage`, `requestSupport`, `decideSupport`, `revokeSupport`, `runBackup`, `restoreDrill`, `exportData` |
+| admin | `updateBrand`, `updateUser`, `updateSetting`, `updateSitePage`, `requestSupport`, `decideSupport`, `revokeSupport`, `runBackup`, `restoreDrill`, `exportData`, `addBranch`, `setUserBranch` |
 | portal | `openLink`, `sendOtp`, `verifyOtp` (rate-limited, 5 attempts), `approveFiling`, `message` |
 | session | `login` (MFA for configured roles), `switchTo` (demo only, remove in production) |
 
@@ -89,7 +90,7 @@ Error codes thrown by `domain/errors.js` map to HTTP statuses:
 
 ## 5. Acceptance tests (blueprint §18)
 
-`npm test` runs 25 tests in 12 suites against the real service layer with a fresh seed:
+`npm test` runs 36 tests against the real service layer with a fresh seed. The 25 blueprint §18 tests:
 
 - **Lead from website page:** UTM, page and consent saved; idempotency; duplicate merge; consent required; honeypot quarantined; tenant from verified domain; rate limit
 - **Lead conversion:** client created once; attribution kept; engagement, checklist and tasks generated
@@ -103,6 +104,14 @@ Error codes thrown by `domain/errors.js` map to HTTP statuses:
 - **Staff exit:** tasks reassigned, access revoked, history kept
 - **Deadline rules:** calendar built from versioned rules with effective dates; overrides audited
 - **Backup restore:** the drill reproduces counts and checksum
+
+Added with the sales/purchase, inventory and audit modules (`tests/accounting-docs.test.js`, `tests/audit.test.js`):
+
+- Invoice-level settlement reconciles to the ageing report and party ledgers; a receipt settles the oldest invoice first
+- Estimates never post; conversion creates a draft that still needs maker-checker; POs need the vendor bill number; recurring runs are idempotent
+- Stock adjustments revalue closing stock at weighted average with the balance sheet still balanced; reversing a purchase removes its stock
+- TDS deductions equal credits to TDS payable; due-date rule (7th, 30 April for March)
+- Audit: preparer cannot review own workpaper; sign-off order and blockers; UDIN; file locks after partner sign-off; HR has no access
 
 The UI was also checked in Chrome:
 - every route as each of the 8 staff personas (600 page visits, no runtime errors);
@@ -125,6 +134,23 @@ The UI was also checked in Chrome:
    - a scheduler for the nudge engine and backups
 5. **Keep the tests.** The acceptance tests call the service methods, so point them at the HTTP client and they become API contract tests.
 
+## 6b. Practice OS product map → implementation
+
+| Practice OS module / feature | Where it lives |
+|---|---|
+| Roles (Owner, Partner, Admin / Accounts / Tax / Audit Manager, Executive, Junior, HR, Client, Support) | `domain/rbac.js` (new `admin` role; relabelled roles; permissions for comms, knowledge, payroll, appraisals, ITR, licence, deletion) |
+| 01 Dashboard — Partner Action Centre | `domain/practice.js` `partnerActions`; `pages/home/ActionCentre.jsx` (+ tile on the Executive Radar) |
+| 02 Client 360°, engagement letters & renewals, client service health, queries | `domain/practice.js` `clientHealth`, `letterRenewals`, `letterBody`; `api/practice.js`; `pages/clients/Client360.jsx`; portal OTP acceptance in `api/admin.js` `portal.acceptLetter` |
+| 03 Fixed assets, depreciation, budgets, cost centres, recurring entries, Accounting Quality Checker | `domain/fixedassets.js`, `domain/controls.js`, recurring journals in `domain/trade.js`; `api/accounting.js`; `pages/accounting/Controls.jsx` |
+| 04 GST readiness, e-invoice / e-way records, GSTR-9, notices; ITR records & tax engine; Forms 16/16A; MCA meetings & resolutions; Compliance Control Centre / Risk Radar | `domain/gstplus.js`, `domain/itax.js`, `domain/practice.js` `riskRadar`; `api/tax.js`; `pages/compliance/Tax.jsx`; Forms 16/16A in `pages/accounting/Tds.jsx` |
+| 05 Knowledge base, SOPs, training, Firm Memory | `api/practice.js`, `api/hr.js` `completeCourse`; `pages/knowledge/Knowledge.jsx` |
+| 06 Payroll, payslips, overtime, QR / geofenced attendance, appraisals, training, capacity planner | `domain/hr.js`, `api/hr.js`; `pages/people/Hr.jsx`; capacity heatmap in `pages/people/People.jsx` |
+| 07 Communication Centre (team chat, queries with SLA, central history, templates, scheduled messages) | `api/practice.js`; `pages/comms/Comms.jsx`; scheduled sends run with the reminder engine in `store/index.js` |
+| 08 Licence controls, data export / deletion | `api/practice.js` `updateLicence`, `requestDeletion`, `decideDeletion`; `pages/settings/Admin2.jsx` |
+| AI Practice Assistant | `app/Assistant.jsx` — intent rules over permission-filtered data; replace `answer()` with an LLM + retrieval call on the server later |
+
+New API groups: `tax` (ITR, notices, IRN/EWB records, meetings, TDS certificates), `hr` (salary, payroll, QR check-in, appraisals, training), `practice` (chat, queries, templates, scheduling, knowledge, memory, engagement letters, deletion, licence), `audit`. Tests: `tests/practice-os.test.js` (22 tests).
+
 ## 7. Known limitations of the MVP
 
 - Single browser, single user at a time. There is no concurrency control beyond last-write-wins across tabs.
@@ -132,3 +158,6 @@ The UI was also checked in Chrome:
 - The command bar and "AI" summaries are rule-based (`domain/nl.js`). An LLM can replace them behind the same functions.
 - Document extraction reads text from built-in samples. Real OCR is a backend job.
 - Compliance rules are a demo set and must be checked against current notifications by the firm.
+- Account lockout after failed MFA attempts is configurable in Settings but not enforced in this demo (a failed sign-in is rolled back with the transaction); a server would count failures outside the transaction.
+- Tax, payroll and GST values are demo rule sets (FY 2025-26). Marginal relief, full payroll compliance (returns, Form 24Q generation), and biometric devices are out of scope; IRN / e-way bill numbers are sandbox records.
+- The AI Practice Assistant is rule-based; no language model is called and no client data leaves the browser.

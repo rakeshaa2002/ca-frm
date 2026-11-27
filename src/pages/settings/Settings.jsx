@@ -6,6 +6,7 @@ import { resetDemo } from '../../store/index.js'
 import { PageHeader, Tile, Chip, Button, Field, Toggle, Empty, Avatar, Confirm, Updated, Modal } from '../../components/ui.jsx'
 import { can, ROLES, STAFF_ROLES, ALL_PERMS } from '../../domain/rbac.js'
 import { SERVICES } from '../../data/templates.js'
+import { Licence, DeletionRequests } from './Admin2.jsx'
 import { userName } from '../../state/selectors.js'
 import { fmtDateTime, timeAgo, isoOfMs } from '../../lib/dates.js'
 import { toCsv, download } from '../../lib/csv.js'
@@ -29,15 +30,30 @@ function Brand() {
         <Field label="Accent colour" className="mt"><div className="row wrap">{ACCENTS.map((c) => <button key={c} type="button" title={c} onClick={() => setF({ ...f, accent: c })} style={{ width: 30, height: 30, borderRadius: 10, background: c, border: f.accent === c ? '3px solid var(--text)' : '1px solid var(--line)', cursor: 'pointer' }} />)}<input type="color" value={f.accent} onChange={(e) => setF({ ...f, accent: e.target.value })} style={{ width: 40, height: 30, border: 0, background: 'transparent' }} /></div></Field>
         <div className="row mt"><span className="grow tiny faint">Applies to staff app, client portal, website and invoices. Change is audited.</span><Button disabled={!dirty} onClick={() => setF({ name: db.firm.name, shortName: db.firm.shortName, initials: db.firm.initials, tagline: db.firm.tagline, accent: db.firm.accent })}>Discard</Button><Button variant="primary" disabled={!dirty || !f.name.trim()} onClick={() => run(() => api.admin.updateBrand(f), 'Branding updated')}>Save</Button></div>
       </Tile>
+      <div className="col gap-l">
       <Tile title="Preview">
         <div className="tile" style={{ padding: 16, borderTop: `4px solid ${f.accent}` }}>
           <div className="row"><span style={{ width: 38, height: 38, borderRadius: 11, background: f.accent, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700 }}>{f.initials}</span><div><b>{f.name}</b><div className="tiny muted">{f.tagline}</div></div></div>
           <div className="row mt"><span className="btn primary" style={{ background: f.accent, borderColor: f.accent }}>Upload documents</span><span className="chip" style={{ background: `color-mix(in oklab, ${f.accent} 14%, transparent)`, color: f.accent }}>GSTR-3B · due in 3 days</span></div>
           <div className="tiny faint mt">Powered by {db.firm.poweredBy}</div>
         </div>
-        <div className="small mt"><b>Branches</b>{db.firm.branches.map((b) => <div key={b.id} className="tiny muted">{b.name} — {b.address}</div>)}</div>
       </Tile>
+      <Branches />
+      </div>
     </div>
+  )
+}
+
+function Branches() {
+  const { db } = useDb(); const api = useApi(); const run = useRun()
+  const [f, setF] = useState({ name: '', address: '' })
+  const staff = db.users.filter((u) => !['client', 'support'].includes(u.role) && u.active !== false)
+  return (
+    <Tile title="Branches">
+      {db.firm.branches.map((b) => <div key={b.id} className="list-item small"><span className="grow"><b>{b.name}</b><div className="tiny muted">{b.address}</div></span><Chip>{staff.filter((u) => (u.branchId || db.firm.branches[0].id) === b.id).length} staff</Chip></div>)}
+      <div className="row wrap mt"><input className="input" style={{ maxWidth: 200 }} placeholder="Branch name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /><input className="input grow" placeholder="Address" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /><Button size="sm" disabled={!f.name.trim() || !f.address.trim()} onClick={() => { if (run(() => api.admin.addBranch(f), 'Branch added')) setF({ name: '', address: '' }) }}>Add branch</Button></div>
+      <p className="tiny faint mt">Staff are assigned to a branch in Users &amp; roles. Managers' data scope follows their team; branch is used for routing leads and reports.</p>
+    </Tile>
   )
 }
 
@@ -51,12 +67,13 @@ function Users() {
   return (
     <div className="col gap-l">
       <Tile title={`Staff accounts (${staff.filter((u) => u.active !== false).length} active)`} pad={false}>
-        <div className="table-wrap"><table className="table dense"><thead><tr><th>Person</th><th>Role</th><th>Reports to</th><th>MFA</th><th>Status</th></tr></thead>
+        <div className="table-wrap"><table className="table dense"><thead><tr><th>Person</th><th>Role</th><th>Reports to</th><th>Branch</th><th>MFA</th><th>Status</th></tr></thead>
           <tbody>{staff.map((u) => (
             <tr key={u.id} style={{ opacity: u.active === false ? 0.55 : 1 }}>
               <td className="small"><div className="row"><Avatar name={u.name} size={24} /><div><b>{u.name}</b><div className="tiny faint">{u.email}</div></div></div></td>
               <td><select className="select" style={{ width: 'auto' }} value={u.role} disabled={u.active === false || u.id === user.id} onChange={(e) => run(() => api.admin.updateUser(u.id, { role: e.target.value }), `Role changed to ${ROLES[e.target.value].short} — audited`)}>{STAFF_ROLES.map((r) => <option key={r} value={r}>{ROLES[r].label}</option>)}</select></td>
               <td><select className="select" style={{ width: 'auto' }} value={u.managerId || ''} disabled={u.active === false} onChange={(e) => run(() => api.admin.updateUser(u.id, { managerId: e.target.value || null }), 'Reporting line updated')}><option value="">—</option>{managers.filter((m) => m.id !== u.id).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></td>
+              <td><select className="select" style={{ width: 'auto' }} value={u.branchId || db.firm.branches[0].id} disabled={u.active === false} onChange={(e) => run(() => api.admin.setUserBranch(u.id, e.target.value), 'Branch updated')}>{db.firm.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></td>
               <td><Toggle on={!!u.mfa || db.settings.security.mfaRoles.includes(u.role)} disabled={db.settings.security.mfaRoles.includes(u.role) || u.active === false} label="MFA" onChange={(v) => run(() => api.admin.updateUser(u.id, { mfa: v }), v ? 'MFA required for this user' : 'MFA no longer required')} /></td>
               <td>{u.active === false ? <Chip>Exited</Chip> : <Chip tone="ok" dot>Active</Chip>}</td>
             </tr>))}</tbody></table></div>
@@ -150,12 +167,12 @@ function Security() {
 
 /* ---------- Backups & data ---------- */
 function Data() {
-  const { db } = useDb(); const api = useApi(); const run = useRun(); const toast = useToast()
+  const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun(); const toast = useToast()
   const [reset, setReset] = useState(false)
   const exportAll = () => { const json = run(() => api.admin.exportData(), 'Export ready — download started'); if (json) download(`caos-export-${isoOfMs(Date.now())}.json`, json, 'application/json') }
   return (
     <div className="col gap-l">
-      <div className="grid g3">
+      {can(user, 'settings.manage') && <div className="grid g3">
         <Tile title="Backups" action={<Button size="sm" icon={DatabaseBackup} onClick={() => run(() => api.admin.runBackup(), 'Backup completed')}>Back up now</Button>}>
           <div className="small muted mb-s">Nightly encrypted backups, 30-day retention, offsite copy. RPO 24 h.</div>
           {db.backups.slice(0, 6).map((b) => <div key={b.id} className="list-item small"><ShieldCheck size={14} style={{ color: 'var(--ok)' }} /><span className="grow">{fmtDateTime(b.at)} · {b.sizeMb} MB</span><span className="mono tiny faint">{b.checksum}</span></div>)}
@@ -171,7 +188,8 @@ function Data() {
           <div className="small muted mb">Demo only: rebuild the sample firm with fresh dates.</div>
           <Button variant="danger" icon={RotateCcw} onClick={() => setReset(true)}>Reset demo data</Button>
         </Tile>
-      </div>
+      </div>}
+      <DeletionRequests />
       {reset && <Confirm title="Reset all demo data?" body="Everything you changed in this browser is replaced by a fresh sample firm (other tabs update too)." confirmLabel="Reset" tone="danger" onClose={() => setReset(false)} onConfirm={() => { resetDemo(); setReset(false); toast('Demo data reset', 'ok'); setTimeout(() => { window.location.hash = '#/login' }, 300) }} />}
     </div>
   )
@@ -231,9 +249,10 @@ const TABS = [
   ['security', 'Security & alerts', (u) => can(u, 'settings.manage'), Security],
   ['integrations', 'Integrations', (u) => can(u, 'settings.manage'), Integrations],
   ['website', 'Website CMS', (u) => can(u, 'settings.manage'), Website],
-  ['data', 'Backups & data', (u) => can(u, 'settings.manage'), Data],
+  ['data', 'Backups & data', (u) => can(u, 'settings.manage') || can(u, 'data.delete'), Data],
   ['audit', 'Audit log', (u) => can(u, 'audit.view'), Audit],
   ['support', 'Support access', (u) => can(u, 'support.grant') || u.role === 'support', Support],
+  ['licence', 'Licence', (u) => can(u, 'licence.manage') || can(u, 'settings.manage'), Licence],
 ]
 
 export default function Settings() {

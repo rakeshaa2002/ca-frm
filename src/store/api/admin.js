@@ -118,6 +118,25 @@ export function adminApi(ctx) {
         return done(true, { summary: `Setting ${path} changed`, before: { [path]: before }, after: { [path]: value } })
       })
     },
+    addBranch(actorId, { name, address, city = '' }) {
+      return tx(actorId, 'settings.branch', (d, u) => {
+        requirePerm(u, 'settings.manage', 'add branches')
+        if (!name?.trim() || !address?.trim()) fail('VALIDATION', 'Branch name and address are required')
+        if (d.firm.branches.some((b) => b.name.toLowerCase() === name.trim().toLowerCase())) fail('DUPLICATE', 'A branch with this name exists')
+        const b = { id: uid('br'), name: name.trim(), address: address.trim(), city: city.trim() }
+        d.firm.branches.push(b)
+        return done(b.id, { target: { type: 'branch', id: b.id, label: b.name }, summary: `Branch added: ${b.name}` })
+      })
+    },
+    setUserBranch(actorId, userId, branchId) {
+      return tx(actorId, 'users.branch', (d, u) => {
+        requirePerm(u, 'settings.users', 'move staff between branches')
+        const t = d.users.find((x) => x.id === userId) || fail('NOT_FOUND', 'User not found')
+        if (!d.firm.branches.some((b) => b.id === branchId)) fail('VALIDATION', 'Unknown branch')
+        const before = t.branchId; t.branchId = branchId
+        return done(true, { target: { type: 'user', id: t.id, label: t.name }, summary: `${t.name} moved to ${d.firm.branches.find((b) => b.id === branchId).name}`, before: { branchId: before }, after: { branchId } })
+      })
+    },
     // Role / reporting-line / MFA changes for staff accounts — audited with before/after.
     updateUser(actorId, userId, patch) {
       return tx(actorId, 'users.update', (d, u) => {
@@ -174,6 +193,17 @@ export function adminApi(ctx) {
           recordClientApproval(t, { approved, by: u.id, now: now(), note: approved ? 'Approved with OTP on the client portal' : 'Client asked for changes' })
           notify(d, t.assigneeId, { type: 'approval', title: `Client ${approved ? 'approved' : 'rejected'}: ${t.title}`, body: approved ? 'OTP verified — you can file now' : 'Client asked for changes', link: `/work/task/${t.id}` })
           return done(true, { target: { type: 'task', id: t.id, label: t.title }, entityId: t.entityId, summary: `Client ${approved ? 'approved' : 'rejected'} ${t.title}${approved ? ' (OTP verified)' : ''}` })
+        })
+      },
+      acceptLetter(clientUserId, letterId, { token, code, accept = true }) {
+        if (accept) this.verifyOtp(token, code, `letter:${letterId}`)
+        return tx(clientUserId, accept ? 'portal.letter_accept' : 'portal.letter_decline', (d, u) => {
+          const l = (d.engagementLetters || []).find((x) => x.id === letterId) || fail('NOT_FOUND', 'Letter not found')
+          if (l.entityId !== u.entityId) fail('FORBIDDEN', 'Not your engagement letter')
+          if (l.status !== 'sent') fail('INVALID_TRANSITION', 'This letter is not awaiting acceptance')
+          l.status = accept ? 'accepted' : 'declined'; l.decidedAt = now(); l.decidedBy = u.id; l.method = accept ? 'OTP e-acceptance on client portal' : 'declined on portal'
+          notify(d, l.sentBy || 'u_rajiv', { type: 'approval', title: `Engagement letter ${l.status} — ${d.entities.find((e) => e.id === l.entityId)?.tradeName}`, body: l.fy, link: `/clients/${l.entityId}?tab=agreements` })
+          return done(l.status, { target: { type: 'letter', id: l.id }, entityId: l.entityId, summary: `Engagement letter ${l.fy} ${l.status} by client${accept ? ' (OTP verified)' : ''}` })
         })
       },
       message(clientUserId, text) {

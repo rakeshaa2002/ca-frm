@@ -12,7 +12,7 @@ export default function Login() {
   const [sel, setSel] = useState(null)
   const [otp, setOtp] = useState('')
   const staff = db.users.filter((u) => !['client'].includes(u.role) && u.active !== false)
-  const order = ['partner', 'ca', 'manager', 'senior', 'article', 'billing', 'hr', 'support']
+  const order = ['partner', 'ca', 'manager', 'senior', 'article', 'billing', 'hr', 'admin', 'support']
   const mfa = sel && api.session.needsMfa(sel.id)
   const go = () => {
     try {

@@ -11,6 +11,11 @@ import { filterObligations } from '../../app/CommandBar.jsx'
 import { STATES } from '../../lib/validate.js'
 import { maskGstin } from '../../lib/format.js'
 import { fmtDate, fmtShort, MONTHS_LONG, toIso, fyOf, fmtDateTime } from '../../lib/dates.js'
+import { ItrWorklist, TdsWorklist, RocWorklist, FilingsRegister } from './Worklists.jsx'
+import { AuditList } from './Audit.jsx'
+import { ItrRecords, GstDesk, ControlCentre, Meetings } from './Tax.jsx'
+
+const WORKLISTS = ['control', 'gst', 'itr', 'tds', 'roc', 'audit', 'filings']
 
 function Override({ ob, onClose }) {
   const api = useApi(); const run = useRun()
@@ -24,14 +29,16 @@ function Override({ ob, onClose }) {
 export default function Compliance() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
   const [sp, setSp] = useSearchParams()
-  const [tab, setTab] = useState(sp.toString() ? 'list' : 'calendar')
+  const fq = (() => { const n = new URLSearchParams(sp); n.delete('view'); return n.toString() })() // filter params only
+  const [tab, setTab] = useState(sp.get('view') || (fq ? 'list' : 'calendar'))
   const [cursor, setCursor] = useState(today.slice(0, 7))
   const [ov, setOv] = useState(null)
-  const qs = sp.toString()
-  useEffect(() => { if (qs) setTab('list') }, [qs])
+  useEffect(() => { if (fq) setTab('list') }, [fq])
+  useEffect(() => { if (sp.get('view')) setTab(sp.get('view')) }, [sp])
+  const pickTab = (t) => { setTab(t); const n = new URLSearchParams(sp); if (WORKLISTS.includes(t)) n.set('view', t); else n.delete('view'); setSp(n, { replace: true }) }
   const rows = useMemo(() => obligationRows(db, today, user), [db, today, user])
   const f = { rules: sp.get('rule')?.split(','), categories: sp.get('cat')?.split(','), states: sp.get('state')?.split(','), status: sp.get('status'), when: sp.get('when'), entityId: sp.get('entity'), staffId: sp.get('owner') }
-  const filtered = sp.toString() ? filterObligations(rows, f, today) : rows.filter((r) => r.days >= -30 && r.days <= 40).sort((a, b) => a.due.localeCompare(b.due))
+  const filtered = fq ? filterObligations(rows, f, today) : rows.filter((r) => r.days >= -30 && r.days <= 40).sort((a, b) => a.due.localeCompare(b.due))
   const health = complianceHealth(rows, today)
   const setParam = (k, v) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n); setTab('list') }
   const [y, m] = cursor.split('-').map(Number)
@@ -48,7 +55,14 @@ export default function Compliance() {
     <>
       <PageHeader title="Compliance" subtitle="Obligations generated from versioned rule sets for every client — GST, ITR, TDS, ROC/MCA, LLP, PF/ESI, professional tax." actions={<div className="row"><Ring value={health.onTime} size={44} stroke={5} tone={health.overdue ? 'warn' : 'ok'}>{Math.round(health.onTime * 100)}</Ring><div className="small"><b>{Math.round(health.onTime * 100)}% on time</b><div className="muted">{health.overdue} overdue · {health.filed} filed</div></div></div>} />
       <div className="row wrap mb">{CATEGORIES.map((c) => { const n = rows.filter((r) => r.category === c && r.state !== 'filed' && r.days <= 30).length; const od = rows.filter((r) => r.category === c && r.overdue).length; return <button key={c} className={`chip ${od ? 't-bad' : 't-neutral'}`} style={{ border: 0 }} onClick={() => setParam('cat', c)}>{c} · {n} open{od ? ` · ${od} overdue` : ''}</button> })}</div>
-      <Tabs value={tab} onChange={setTab} tabs={[['calendar', 'Calendar'], ['list', 'List', filtered.length], ['rules', 'Rule sets & overrides']]} />
+      <Tabs value={tab} onChange={pickTab} tabs={[['control', 'Control centre'], ['calendar', 'Calendar'], ['list', 'List', filtered.length], ['gst', 'GST'], ['itr', 'Income tax'], ['tds', 'TDS/TCS'], ['roc', 'ROC/MCA'], ['audit', 'Audit', (db.auditFiles || []).filter((f) => !f.signoffs.partner).length], ['filings', 'Filings register'], ['rules', 'Rule sets & overrides']]} />
+      {tab === 'control' && <ControlCentre />}
+      {tab === 'gst' && <GstDesk />}
+      {tab === 'itr' && <div className="col gap-l"><ItrRecords /><ItrWorklist /></div>}
+      {tab === 'tds' && <TdsWorklist />}
+      {tab === 'roc' && <div className="col gap-l"><RocWorklist /><Meetings /></div>}
+      {tab === 'audit' && <AuditList />}
+      {tab === 'filings' && <FilingsRegister />}
       {tab === 'calendar' && (
         <Tile>
           <div className="row wrap mb"><Button size="sm" icon={ChevronLeft} onClick={() => shift(-1)} /><b style={{ minWidth: 150, textAlign: 'center' }}>{MONTHS_LONG[m - 1]} {y}</b><Button size="sm" icon={ChevronRight} onClick={() => shift(1)} /><Button size="sm" onClick={() => setCursor(today.slice(0, 7))}>Today</Button><span className="grow" /><span className="tiny faint">Colour intensity = number of filings due; red ring = overdue</span></div>
@@ -69,7 +83,7 @@ export default function Compliance() {
       )}
       {tab === 'list' && (
         <>
-          <div className="row wrap mb"><FilterChips filters={label} onClear={(k) => { const n = new URLSearchParams(sp); n.delete(keyMap[k]); setSp(n) }} /><span className="grow" />{!sp.toString() && <span className="small muted">Showing 30 days back to 40 days ahead</span>}<Updated /></div>
+          <div className="row wrap mb"><FilterChips filters={label} onClear={(k) => { const n = new URLSearchParams(sp); n.delete(keyMap[k]); setSp(n) }} /><span className="grow" />{!fq && <span className="small muted">Showing 30 days back to 40 days ahead</span>}<Updated /></div>
           <Tile pad={false}>
             {!filtered.length ? <Empty title="No obligations match" /> : (
               <div className="table-wrap" style={{ maxHeight: '66vh', overflowY: 'auto' }}><table className="table dense"><thead><tr><th>Due</th><th>Obligation</th><th>Client</th><th>Status</th><th>Owner</th><th>Evidence</th><th /></tr></thead>

@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+
+// Overlays render into <body> so tiles with their own stacking context (bento, glass blur) can't paint over them.
+const toBody = (node) => (typeof document !== 'undefined' ? createPortal(node, document.body) : node)
 import { X, Check, AlertTriangle } from 'lucide-react'
 import { initials } from '../lib/format.js'
 import { dueLabel, diffDays } from '../lib/dates.js'
@@ -54,7 +58,7 @@ export const Empty = ({ icon: Icon, title, children }) => <div className="empty"
 
 export function Modal({ title, onClose, children, footer, size = '', center = false }) {
   useEffect(() => { const h = (e) => e.key === 'Escape' && onClose?.(); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h) }, [onClose])
-  return (
+  return toBody(
     <div className={`overlay ${center ? 'center' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div className={`modal ${size}`} role="dialog" aria-label={typeof title === 'string' ? title : 'Dialog'}>
         <div className="modal-h"><h3>{title}</h3>{onClose && <IconButton icon={X} label="Close" onClick={onClose} />}</div>
@@ -66,7 +70,7 @@ export function Modal({ title, onClose, children, footer, size = '', center = fa
 }
 export function Drawer({ title, onClose, children, footer, wide, subtitle }) {
   useEffect(() => { const h = (e) => e.key === 'Escape' && onClose?.(); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h) }, [onClose])
-  return (
+  return toBody(
     <div className="drawer-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <aside className={`drawer ${wide ? 'wide' : ''}`} role="dialog" aria-label={typeof title === 'string' ? title : 'Details'}>
         <div className="modal-h"><div><h3>{title}</h3>{subtitle && <div className="small muted">{subtitle}</div>}</div><IconButton icon={X} label="Close" onClick={onClose} /></div>
@@ -102,7 +106,7 @@ export const Check2 = ({ done, children, onClick, disabled }) => (
   </div>
 )
 export const FilterChips = ({ filters, onClear }) => {
-  const entries = Object.entries(filters).filter(([, v]) => v != null && v !== '' && v !== 'all')
+  const entries = Object.entries(filters).filter(([, v]) => v != null && v !== false && v !== '' && v !== 'all')
   if (!entries.length) return null
   return <div className="filter-bar"><span className="tiny faint">Filters</span>{entries.map(([k, v]) => <span key={k} className="fchip">{k}: {String(v)}<button onClick={() => onClear(k)} aria-label={`Clear ${k}`}><X size={12} /></button></span>)}</div>
 }

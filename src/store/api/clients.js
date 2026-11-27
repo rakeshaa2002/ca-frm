@@ -40,6 +40,38 @@ export function clientsApi(ctx) {
         return done({ entityId: e.id, obligations: gen.obligations, tasks: gen.tasks.length }, { target: { type: 'client', id: e.id, label: e.legalName }, entityId: e.id, summary: `Client onboarded from ${provenance.length ? `${new Set(provenance.map((p) => p.source.split(' · ')[0])).size} document(s) — ${provenance.length} extracted fields verified` : 'manual entry'}; ${gen.obligations} obligations mapped from rule set`, after: { pan: e.pan ? `${e.pan.slice(0, 3)}•••` : '', gstin: e.gstins[0]?.gstin ? 'set' : 'none' } })
       })
     },
+    // POST /api/clients/{id}/engagements — add a service: engagement + recurring obligations + near-term tasks
+    addEngagement(actorId, entityId, { service, fee, billingTerms = '', notes = '' }) {
+      return tx(actorId, 'engagement.create', (d, u) => {
+        requirePerm(u, 'clients.manage', 'add engagements')
+        const e = ent(d, entityId); requireEntity(d, u, entityId)
+        if (!SERVICES[service]) fail('VALIDATION', 'Choose a service')
+        if (d.engagements.some((g) => g.entityId === entityId && g.service === service && g.status === 'active')) fail('DUPLICATE', `${SERVICES[service].name} is already an active engagement`)
+        const amount = Math.round(Number(fee) || 0)
+        if (amount < 0) fail('VALIDATION', 'Fee cannot be negative')
+        const g = createEngagement(d, e, service, { fee: amount || SERVICES[service].fee, team: defaultTeam(service), partnerId: e.partnerId, now: now() })
+        if (billingTerms) g.billingTerms = billingTerms
+        if (notes) g.notes = notes
+        const gen = generateForEntity(d, e, { today: today(), now: now(), coversCategory })
+        for (const t of gen.tasks) notify(d, t.assigneeId, { type: 'task', title: `New task: ${t.title}`, body: e.tradeName, link: `/work/task/${t.id}` })
+        return done({ engagementId: g.id, tasks: gen.tasks.length }, { target: { type: 'engagement', id: g.id, label: g.name }, entityId, summary: `Engagement added: ${g.name} for ${e.tradeName} — ₹${g.fee.toLocaleString('en-IN')} ${g.frequency}; ${gen.tasks.length} task(s) generated` })
+      })
+    },
+    endEngagement(actorId, engagementId, { reason, endDate }) {
+      return tx(actorId, 'engagement.end', (d, u) => {
+        requirePerm(u, 'clients.manage', 'end engagements')
+        const g = d.engagements.find((x) => x.id === engagementId) || fail('NOT_FOUND', 'Engagement not found')
+        requireEntity(d, u, g.entityId)
+        if (g.status !== 'active') fail('INVALID_TRANSITION', 'Engagement is not active')
+        if (!reason?.trim()) fail('VALIDATION', 'Record why the engagement is ending')
+        const end = endDate || today()
+        const open = d.tasks.filter((t) => t.engagementId === g.id && !['filed', 'completed', 'archived'].includes(t.status))
+        g.status = 'ended'; g.end = end; g.endReason = reason.trim()
+        // keep history; future obligations of an ended service no longer generate tasks
+        const e = ent(d, g.entityId); e.services = e.services.filter((s) => s !== g.service || d.engagements.some((x) => x.id !== g.id && x.entityId === e.id && x.service === s && x.status === 'active'))
+        return done({ openTasks: open.length }, { target: { type: 'engagement', id: g.id, label: g.name }, entityId: g.entityId, summary: `Engagement ended: ${g.name} (${reason.trim()}) — ${open.length} open task(s) left for the team to close or archive`, before: { status: 'active' }, after: { status: 'ended', end } })
+      })
+    },
     update(actorId, id, patch) {
       return tx(actorId, 'client.update', (d, u) => {
         requirePerm(u, 'clients.manage', 'edit client masters')

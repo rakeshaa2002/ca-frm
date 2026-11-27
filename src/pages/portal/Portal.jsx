@@ -22,6 +22,19 @@ function OtpInput({ value, onChange, onDone }) {
   return <div className="otp">{digits.map((d, i) => <input key={i} ref={(el) => (refs.current[i] = el)} inputMode="numeric" maxLength={1} aria-label={`Digit ${i + 1}`} value={d.trim()} onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(-1); const arr = value.padEnd(6, ' ').split(''); arr[i] = v || ' '; const next = arr.join('').replace(/\s+$/, ''); onChange(next); if (v && i < 5) refs.current[i + 1]?.focus(); if (next.replace(/\s/g, '').length === 6) onDone?.(next) }} onKeyDown={(e) => { if (e.key === 'Backspace' && !d.trim() && i > 0) refs.current[i - 1]?.focus() }} onPaste={(e) => { const t = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); if (t) { e.preventDefault(); onChange(t); if (t.length === 6) onDone?.(t) } }} />)}</div>
 }
 
+function QueryBox({ entity, capi, queries }) {
+  const toast = useToast()
+  const [q, setQ] = useState({ subject: '', body: '' })
+  return (
+    <div className="tile"><div className="tile-b col gap-s"><b>Ask a question</b><div className="tiny faint">Tracked with a response time — you will see the reply here.</div>
+      <input className="input" placeholder="Subject" value={q.subject} onChange={(e) => setQ({ ...q, subject: e.target.value })} />
+      <textarea className="textarea" rows={2} placeholder="Details (optional)" value={q.body} onChange={(e) => setQ({ ...q, body: e.target.value })} />
+      <Button variant="primary" disabled={!q.subject.trim()} onClick={() => { try { capi.practice.raiseQuery(entity.id, { subject: q.subject, body: q.body, priority: 'normal', channel: 'portal' }); setQ({ subject: '', body: '' }); toast('Question sent — we will reply soon', 'ok') } catch (e) { toast(e.message, 'bad') } }}>Send question</Button>
+      {queries.slice(0, 5).map((x) => <div key={x.id} className="row sb small" style={{ borderTop: '1px solid var(--line)', paddingTop: 6 }}><span className="grow">{x.subject}{x.replies.filter((r) => !r.internal && !r.client).slice(-1).map((r, i) => <div key={i} className="tiny muted">Reply: {r.text}</div>)}</span><Chip tone={x.status === 'closed' ? 'ok' : x.status === 'answered' ? 'info' : 'warn'}>{x.status}</Chip></div>)}
+    </div></div>
+  )
+}
+
 function SignIn({ token, onIn }) {
   const toast = useToast()
   const [code, setCode] = useState(''); const [sent, setSent] = useState(null); const [err, setErr] = useState('')
@@ -112,7 +125,9 @@ export default function Portal() {
   const files = db.documents.filter((d) => d.entityId === entity.id && d.versions.at(-1).scan === 'clean').sort((a, b) => b.versions.at(-1).at - a.versions.at(-1).at).slice(0, 6)
   const logout = () => { sessionStorage.removeItem(KEY); force((x) => x + 1); nav('/portal') }
   const summaryFor = (t) => { const ob = db.obligations.find((o) => o.id === t.obligationId); const k = ob?.period?.key; if (!db.books.settings[entity.id] || !/^\d{4}-\d{2}$/.test(k || '')) return null; return gstSummary(db.books, entity.id, { from: `${k}-01`, to: monthEnd(`${k}-01`) }) }
-  const NAV = [['home', 'Home', Home], ['upload', 'Upload', Upload, open.length], ['approve', 'Approve', CheckCircle2, approvals.length + extras.length], ['pay', 'Pay', CreditCard, due.length], ['messages', 'Messages', MessageSquare]]
+  const letters = (db.engagementLetters || []).filter((l) => l.entityId === entity.id && l.status === 'sent')
+  const myQueries = (db.queries || []).filter((q) => q.entityId === entity.id).sort((a, b) => b.createdAt - a.createdAt)
+  const NAV = [['home', 'Home', Home], ['upload', 'Upload', Upload, open.length], ['approve', 'Approve', CheckCircle2, approvals.length + extras.length + letters.length], ['pay', 'Pay', CreditCard, due.length], ['messages', 'Messages', MessageSquare]]
   return (
     <div className="portal">
       <div className="portal-top"><span className="logo">{db.firm.initials}</span><div className="grow"><b className="small">{entity.tradeName}</b><div className="tiny faint">{db.firm.name}</div></div><button className="icon-btn" onClick={logout} aria-label="Sign out"><LogOut size={16} /></button></div>
@@ -152,7 +167,12 @@ export default function Portal() {
               <div key={x.id} className="tile"><div className="tile-b col gap-s"><b>Additional work</b><div className="small">{x.description}</div><div className="small muted">{x.hours} h · {inr(extraAmount(x))} + GST</div>
                 <div className="row"><Button variant="primary" onClick={() => { try { capi.billing.recordClientApprovalExtra(x.id, { approved: true }); toast('Approved — thank you', 'ok') } catch (e) { toast(e.message, 'bad') } }}>Approve fee</Button><Button onClick={() => { try { capi.billing.recordClientApprovalExtra(x.id, { approved: false }); toast('Declined', 'info') } catch (e) { toast(e.message, 'bad') } }}>Decline</Button></div></div></div>
             ))}
-            {!approvals.length && !extras.length && <Empty icon={CheckCircle2} title="Nothing to approve" />}
+            {letters.map((l) => (
+              <div key={l.id} className="tile"><div className="tile-b col gap-s"><b>Engagement letter — {l.fy}</b><div className="small muted">Scope and fees for the year · estimated {inr(l.total)} + GST</div>
+                <details><summary className="small link">Read the letter</summary>{l.sections.map(([h, b]) => <div key={h} className="small mt-s"><b>{h}</b><div className="muted">{b}</div></div>)}</details>
+                <div className="row"><Button variant="primary" icon={ShieldCheck} onClick={() => { const c = api.portal.sendOtp(sess.token, `letter:${l.id}`); toast(`Demo SMS: acceptance code ${c}`, 'info'); setApprove({ t: { title: `Engagement letter ${l.fy}` }, letter: l, code: '', sent: c }) }}>Accept with OTP</Button><Button onClick={() => { try { capi.portal.acceptLetter(l.id, { accept: false }); toast('Declined — your CA will contact you', 'info') } catch (e) { toast(e.message, 'bad') } }}>Decline</Button></div>
+              </div></div>))}
+            {!approvals.length && !extras.length && !letters.length && <Empty icon={CheckCircle2} title="Nothing to approve" />}
           </>
         )}
         {tab === 'pay' && (
@@ -170,6 +190,7 @@ export default function Portal() {
             <div className="thread" style={{ maxHeight: 'none' }}>{msgs.map((m) => <div key={m.id} className={`bubble ${m.direction === 'in' ? 'out' : 'in'}`}><div className="tiny faint">{m.direction === 'in' ? 'You' : db.firm.shortName} · {timeAgo(m.at)}</div>{m.body}</div>)}</div>
             <div className="row"><input className="input" value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Message your CA…" /><Button variant="primary" icon={Send} disabled={!msg.trim()} onClick={() => { try { capi.portal.message(msg); setMsg('') } catch (e) { toast(e.message, 'bad') } }} /></div>
             <p className="tiny faint">Messages are private to {entity.tradeName} and your CA team.</p>
+            <QueryBox entity={entity} capi={capi} queries={myQueries} />
           </>
         )}
       </div>
@@ -178,7 +199,7 @@ export default function Portal() {
         <Modal title="Approve with OTP" center onClose={() => setApprove(null)}>
           <p className="small mb">{approve.t.title} — enter the 6-digit code sent to your phone.</p>
           <div className="chip t-info mb">Demo SMS: {approve.sent}</div>
-          <OtpInput value={approve.code} onChange={(c) => setApprove({ ...approve, code: c })} onDone={(c) => { try { capi.portal.approveFiling(approve.t.id, { approved: true, token: sess.token, code: c }); toast('Approved — your CA will file now', 'ok'); setApprove(null) } catch (e) { toast(e.message, 'bad') } }} />
+          <OtpInput value={approve.code} onChange={(c) => setApprove({ ...approve, code: c })} onDone={(c) => { try { if (approve.letter) { capi.portal.acceptLetter(approve.letter.id, { token: sess.token, code: c }); toast('Engagement letter accepted — thank you', 'ok') } else { capi.portal.approveFiling(approve.t.id, { approved: true, token: sess.token, code: c }); toast('Approved — your CA will file now', 'ok') } setApprove(null) } catch (e) { toast(e.message, 'bad') } }} />
         </Modal>
       )}
       {pay && <PayModal pay={pay} setPay={setPay} capi={capi} entity={entity} />}

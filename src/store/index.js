@@ -18,7 +18,7 @@ if (typeof window !== 'undefined') {
     if (e.key !== KEY || !e.newValue) return
     try { const next = JSON.parse(e.newValue); if ((next.meta?.updatedAt || 0) >= (store.get().meta?.updatedAt || 0)) store.adoptExternal(next) } catch { /* ignore */ }
   })
-  const nudge = () => { try { api.docs.runNudges() } catch (err) { console.warn('nudges', err) } }
+  const nudge = () => { try { api.docs.runNudges() } catch (err) { console.warn('nudges', err) } try { if ((store.get().scheduledMsgs || []).some((s) => s.status === 'scheduled' && s.sendAt <= Date.now())) api.practice.runScheduled() } catch (err) { console.warn('scheduled', err) } }
   setTimeout(nudge, 1500)
   setInterval(nudge, 60000)
 }

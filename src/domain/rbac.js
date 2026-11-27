@@ -1,7 +1,7 @@
 // Role-based access control. Enforced in the service layer for every call (blueprint §2, §16).
 import { fail } from './errors.js'
 
-const STAFF_BASE = ['attendance.self', 'timesheet.self', 'notifications.self']
+const STAFF_BASE = ['attendance.self', 'timesheet.self', 'notifications.self', 'chat.use', 'knowledge.view', 'payslip.self', 'appraisal.self']
 const P = {
   partner: ['firm.dashboard', 'leads.view', 'leads.manage', 'leads.convert', 'clients.view', 'clients.manage', 'clients.reveal', 'vault.view',
     'tasks.view_all', 'tasks.assign', 'tasks.review', 'tasks.approve', 'tasks.file', 'tasks.archive', 'compliance.view', 'compliance.override',
@@ -9,35 +9,37 @@ const P = {
     'accounting.reopen', 'accounting.close', 'accounting.masters', 'accounting.firm_books',
     'documents.view', 'documents.request', 'documents.review', 'billing.view', 'billing.manage', 'extrawork.log', 'extrawork.approve',
     'people.view', 'people.manage', 'timesheet.approve', 'leave.approve', 'reports.view', 'reports.financial', 'settings.manage', 'settings.users',
-    'audit.view', 'handover.manage', 'support.grant'],
+    'audit.view', 'handover.manage', 'support.grant', 'comms.view', 'knowledge.manage', 'payroll.view', 'payroll.manage', 'appraisal.manage', 'itr.edit', 'licence.manage', 'data.delete'],
   ca: ['firm.dashboard', 'leads.view', 'clients.view', 'clients.reveal', 'vault.view', 'tasks.view_team', 'tasks.review', 'tasks.approve', 'tasks.file',
     'compliance.view', 'accounting.view', 'accounting.create', 'accounting.approve', 'accounting.post', 'accounting.reverse', 'accounting.lock',
-    'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'extrawork.approve', 'reports.view', 'audit.view'],
+    'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'extrawork.approve', 'reports.view', 'audit.view', 'comms.view', 'itr.edit'],
   manager: ['firm.dashboard', 'leads.view', 'leads.manage', 'leads.convert', 'clients.view', 'clients.reveal', 'vault.view', 'tasks.view_team', 'tasks.assign',
     'tasks.review', 'tasks.approve', 'tasks.file', 'tasks.archive', 'compliance.view', 'accounting.view', 'accounting.create', 'accounting.approve',
     'accounting.post', 'accounting.reverse', 'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'extrawork.approve',
-    'people.view', 'timesheet.approve', 'leave.approve', 'reports.view', 'handover.manage'],
+    'people.view', 'timesheet.approve', 'leave.approve', 'reports.view', 'handover.manage', 'comms.view', 'knowledge.manage', 'appraisal.manage', 'itr.edit'],
   senior: ['leads.view', 'clients.view', 'vault.view', 'tasks.view_own', 'tasks.review', 'tasks.file', 'compliance.view', 'accounting.view', 'accounting.create',
-    'accounting.approve', 'accounting.post', 'documents.view', 'documents.request', 'documents.review', 'extrawork.log'],
-  article: ['clients.view', 'tasks.view_own', 'tasks.file', 'compliance.view', 'accounting.view', 'accounting.create', 'documents.view', 'documents.request', 'extrawork.log'],
-  hr: ['people.view', 'people.manage', 'leave.approve', 'timesheet.approve', 'handover.manage', 'reports.view', 'settings.users'],
-  billing: ['clients.view', 'billing.view', 'billing.manage', 'extrawork.view', 'accounting.view', 'accounting.create', 'accounting.firm_books', 'reports.view', 'reports.financial'],
+    'accounting.approve', 'accounting.post', 'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'comms.view', 'itr.edit'],
+  article: ['clients.view', 'tasks.view_own', 'tasks.file', 'compliance.view', 'accounting.view', 'accounting.create', 'documents.view', 'documents.request', 'extrawork.log', 'comms.view', 'itr.edit'],
+  hr: ['people.view', 'people.manage', 'leave.approve', 'timesheet.approve', 'handover.manage', 'reports.view', 'settings.users', 'payroll.view', 'payroll.manage', 'appraisal.manage', 'knowledge.manage'],
+  admin: ['clients.view', 'leads.view', 'documents.view', 'documents.request', 'people.view', 'reports.view', 'settings.users', 'audit.view', 'comms.view', 'knowledge.manage', 'data.delete'],
+  billing: ['clients.view', 'billing.view', 'billing.manage', 'extrawork.view', 'accounting.view', 'accounting.create', 'accounting.firm_books', 'reports.view', 'reports.financial', 'payroll.view', 'comms.view'],
   client: ['portal.use'],
   support: ['support.console'],
 }
 
 export const ROLES = {
-  partner: { label: 'Partner / Owner', short: 'Partner', scope: 'firm', perms: [...P.partner, ...STAFF_BASE] },
-  ca: { label: 'CA / Reviewer', short: 'CA reviewer', scope: 'assigned', perms: [...P.ca, ...STAFF_BASE] },
-  manager: { label: 'Manager', short: 'Manager', scope: 'team', perms: [...P.manager, ...STAFF_BASE] },
-  senior: { label: 'Senior', short: 'Senior', scope: 'assigned', perms: [...P.senior, ...STAFF_BASE] },
-  article: { label: 'Article / Junior', short: 'Article', scope: 'assigned', perms: [...P.article, ...STAFF_BASE] },
-  hr: { label: 'HR / Admin', short: 'HR', scope: 'none', perms: [...P.hr, ...STAFF_BASE] },
-  billing: { label: 'Billing / Accounts', short: 'Billing', scope: 'firm-basic', perms: [...P.billing, ...STAFF_BASE] },
+  partner: { label: 'Owner / Managing Partner', short: 'Managing Partner', scope: 'firm', perms: [...P.partner, ...STAFF_BASE] },
+  ca: { label: 'Partner (CA reviewer)', short: 'Partner', scope: 'assigned', perms: [...P.ca, ...STAFF_BASE] },
+  manager: { label: 'Tax / Audit Manager', short: 'Manager', scope: 'team', perms: [...P.manager, ...STAFF_BASE] },
+  senior: { label: 'Accountant / Executive', short: 'Executive', scope: 'assigned', perms: [...P.senior, ...STAFF_BASE] },
+  article: { label: 'Junior Staff / Article', short: 'Junior', scope: 'assigned', perms: [...P.article, ...STAFF_BASE] },
+  hr: { label: 'HR Manager', short: 'HR', scope: 'none', perms: [...P.hr, ...STAFF_BASE] },
+  admin: { label: 'Admin Manager', short: 'Admin', scope: 'firm-basic', perms: [...P.admin, ...STAFF_BASE] },
+  billing: { label: 'Accounts Manager', short: 'Accounts', scope: 'firm-basic', perms: [...P.billing, ...STAFF_BASE] },
   client: { label: 'Client user', short: 'Client', scope: 'own', perms: P.client },
   support: { label: 'Arquette support', short: 'Support', scope: 'none', perms: P.support },
 }
-export const STAFF_ROLES = ['partner', 'ca', 'manager', 'senior', 'article', 'hr', 'billing']
+export const STAFF_ROLES = ['partner', 'ca', 'manager', 'senior', 'article', 'hr', 'admin', 'billing']
 export const ALL_PERMS = [...new Set(Object.values(ROLES).flatMap((r) => r.perms))].sort()
 
 export const can = (user, perm) => !!user && user.active !== false && !!ROLES[user.role]?.perms.includes(perm)

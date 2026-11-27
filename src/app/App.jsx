@@ -14,6 +14,11 @@ const Onboard = lazy(() => import('../pages/clients/Onboard.jsx'))
 const Work = lazy(() => import('../pages/work/Work.jsx'))
 const FocusMode = lazy(() => import('../pages/work/FocusMode.jsx'))
 const Compliance = lazy(() => import('../pages/compliance/Compliance.jsx'))
+const AuditFile = lazy(() => import('../pages/compliance/Audit.jsx').then((m) => ({ default: m.AuditFile })))
+const Comms = lazy(() => import('../pages/comms/Comms.jsx'))
+const Knowledge = lazy(() => import('../pages/knowledge/Knowledge.jsx'))
+const ActionCentre = lazy(() => import('../pages/home/ActionCentre.jsx'))
+const ItrRecord = lazy(() => import('../pages/compliance/Tax.jsx').then((m) => ({ default: m.ItrRecord })))
 const AccountingHome = lazy(() => import('../pages/accounting/AccountingHome.jsx'))
 const Books = lazy(() => import('../pages/accounting/Books.jsx'))
 const Documents = lazy(() => import('../pages/documents/Documents.jsx'))
@@ -62,6 +67,11 @@ export default function App() {
               <Route path="work/:view" element={<Work />} />
               <Route path="work/task/:id" element={<FocusMode />} />
               <Route path="compliance" element={<Compliance />} />
+              <Route path="compliance/audit/:id" element={<AuditFile />} />
+              <Route path="compliance/itr/:id" element={<ItrRecord />} />
+              <Route path="comms" element={<Comms />} />
+              <Route path="knowledge" element={<Knowledge />} />
+              <Route path="action-centre" element={<ActionCentre />} />
               <Route path="accounting" element={<AccountingHome />} />
               <Route path="accounting/:eid/*" element={<Books />} />
               <Route path="documents" element={<Documents />} />

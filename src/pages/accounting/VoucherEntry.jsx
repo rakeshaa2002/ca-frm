@@ -41,7 +41,7 @@ export function AccountPicker({ accounts, value, onChange, balances, placeholder
 }
 function Amount({ value, onChange, placeholder = '0.00', ...p }) {
   const [txt, setTxt] = useState(value ? String(value / 100) : '')
-  useEffect(() => { if (!value) setTxt('') }, [value])
+  useEffect(() => { if (!value) setTxt(''); else { const cur = parseAmount(txt); if (cur == null || toPaise(cur) !== value) setTxt(String(value / 100)) } }, [value]) // eslint-disable-line
   const v = parseAmount(txt)
   return <input className={`input num right ${txt && v == null ? 'err' : ''}`} value={txt} placeholder={placeholder} title="Supports 25,000 · 1200*3 · 2.5k · 1.2L" onChange={(e) => { setTxt(e.target.value); const x = parseAmount(e.target.value); onChange(x == null ? 0 : toPaise(x)) }} onBlur={() => { if (v != null) setTxt(String(v)) }} {...p} />
 }
@@ -68,6 +68,14 @@ export default function VoucherEntry() {
   const [attach, setAttach] = useState(null)
   const fileRef = useRef(null)
   useEffect(() => { try { const s = JSON.parse(localStorage.getItem(key)); setF(s || blank(type, date0, defaults)); setRestored(!!s) } catch { setF(blank(type, date0, defaults)) } setConfirmDup(false) }, [type, eid]) // eslint-disable-line
+  // prefill from Sales / Purchases "Record receipt / payment" links: ?party=&amount=(paise)&ref=
+  const preParty = sp.get('party')
+  useEffect(() => {
+    if (!preParty) return
+    const amt = Number(sp.get('amount')) || 0; const ref = sp.get('ref') || ''
+    setF((x) => ({ ...x, ...(type === 'receipt' ? { payerId: preParty } : type === 'payment' ? { payeeId: preParty } : { partyId: preParty }), ...(amt ? { amount: amt } : {}), ...(ref ? { ref, narration: `${type === 'receipt' ? 'Received against' : 'Paid against'} ${ref}` } : {}) }))
+    const n = new URLSearchParams(sp); ['party', 'amount', 'ref'].forEach((k) => n.delete(k)); setSp(n, { replace: true })
+  }, [preParty]) // eslint-disable-line
   const dirty = JSON.stringify(f) !== JSON.stringify(blank(type, date0, defaults))
   useEffect(() => { DIRTY.value = dirty; const t = setTimeout(() => { try { if (dirty) { localStorage.setItem(key, JSON.stringify(f)); setSavedAt(new Date()) } else localStorage.removeItem(key) } catch { /* ignore */ } }, 400); return () => clearTimeout(t) }, [f, dirty, key])
   useEffect(() => { const h = (e) => { if (DIRTY.value) { e.preventDefault(); e.returnValue = '' } }; window.addEventListener('beforeunload', h); return () => { window.removeEventListener('beforeunload', h); DIRTY.value = false } }, [])
@@ -144,6 +152,7 @@ export default function VoucherEntry() {
           </table>
         )}
         {(type === 'journal' || isInv) && <div className="row mt-s"><Button size="sm" icon={Plus} onClick={() => set({ lines: [...f.lines, type === 'journal' ? { accountId: '', dr: 0, cr: 0 } : { accountId: '', itemId: '', qty: '', taxable: 0, rate: 18 }] })}>Add line</Button>{type === 'journal' && diff !== 0 && f.lines.length && <Button size="sm" icon={Scale} onClick={() => { const last = f.lines.length - 1; setLine(last, diff > 0 ? { cr: (f.lines[last].cr || 0) + diff, dr: 0 } : { dr: (f.lines[last].dr || 0) - diff, cr: 0 }) }}>Balance last line</Button>}</div>}
+        {(books.costCentres || []).some((c) => c.entityId === eid) && <Field label="Cost centre (optional)" className="mt"><select className="select" value={f.costCentre || ''} onChange={(e) => set({ costCentre: e.target.value })}><option value="">— not allocated —</option>{books.costCentres.filter((c) => c.entityId === eid).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>}
         <Field label="Narration" className="mt"><input className="input" value={f.narration} onChange={(e) => set({ narration: e.target.value })} placeholder="Being …" /></Field>
         <div className="row mt wrap">
           <input ref={fileRef} type="file" hidden onChange={(e) => setAttach(e.target.files?.[0] || null)} />

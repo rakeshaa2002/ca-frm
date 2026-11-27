@@ -9,6 +9,10 @@ import { accountingApi } from './accounting.js'
 import { billingApi } from './billing.js'
 import { peopleApi } from './people.js'
 import { adminApi } from './admin.js'
+import { auditApi } from './audit.js'
+import { taxApi } from './tax.js'
+import { hrApi } from './hr.js'
+import { practiceApi } from './practice.js'
 
 export function createApi(store, opts = {}) {
   const ctx = makeCtx(store, opts)
@@ -16,13 +20,13 @@ export function createApi(store, opts = {}) {
   return {
     ctx,
     leads: leadsApi(ctx), work: workApi(ctx), docs: docsApi(ctx), clients: clientsApi(ctx),
-    accounting: accountingApi(ctx), billing: billingApi(ctx), people: peopleApi(ctx),
+    accounting: accountingApi(ctx), billing: billingApi(ctx), people: peopleApi(ctx), audit: auditApi(ctx), tax: taxApi(ctx), hr: hrApi(ctx), practice: practiceApi(ctx),
     admin, session: admin.session, notifications: admin.notifications, portal: admin.portal,
   }
 }
 
 // Returns the same API with the acting user pre-filled for actor-first methods.
-const NO_ACTOR = new Set(['createPublic', 'finishScan', 'runNudges', 'openLink', 'sendOtp', 'verifyOtp', 'needsMfa', 'login', 'switchTo', 'canManage', 'canReveal', 'canApproveLeave', 'lastSeen'])
+const NO_ACTOR = new Set(['createPublic', 'finishScan', 'runNudges', 'openLink', 'sendOtp', 'verifyOtp', 'needsMfa', 'login', 'switchTo', 'canManage', 'canReveal', 'canApproveLeave', 'lastSeen', 'runScheduled'])
 export function bindActor(api, actorId) {
   const out = {}
   for (const [k, group] of Object.entries(api)) {

@@ -1,3 +1,4 @@
+import { ActionList } from './ActionCentre.jsx'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { LayoutGrid, RotateCcw, ArrowUpRight, AlertTriangle } from 'lucide-react'
@@ -32,6 +33,7 @@ export default function PartnerRadar() {
   const catHealth = cats.map((c) => ({ c, h: complianceHealth(d.obRows.filter((r) => r.category === c), today) }))
   const realHist = [...db.metricsHistory.map((m) => m.realization), d.real.value]
   const tiles = [
+    { id: 'actions', size: 's6', render: ({ tools }) => (<Tile title="Partner Action Centre" tools={tools} action={<Button size="xs" onClick={() => nav('/action-centre')}>Open</Button>}><ActionList max={6} compact /></Tile>) },
     { id: 'today', size: 's6', render: ({ tools }) => (
       <Tile title="Today across the firm" tools={tools} action={<Updated extra="all clients" />}>
         <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8 }}>

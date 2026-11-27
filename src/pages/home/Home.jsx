@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { AdminHome } from './ActionCentre.jsx'
 import { useNavigate } from 'react-router-dom'
 import { LifeBuoy, ShieldCheck, Server } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
@@ -95,5 +96,6 @@ export default function Home() {
   if (user.role === 'billing') return <BillingHome />
   if (user.role === 'hr') return <HrHome />
   if (user.role === 'support') return <SupportHome />
+  if (user.role === 'admin') return <AdminHome />
   return <StaffToday />
 }

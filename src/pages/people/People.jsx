@@ -8,6 +8,7 @@ import { can, ROLES } from '../../domain/rbac.js'
 import { workload, nextWorkingDays, utilization, onLeave, remainingHours } from '../../domain/people.js'
 import { isOpen, TASK_STATUS } from '../../domain/tasks.js'
 import { userName } from '../../state/selectors.js'
+import { Payroll, Payslips, Performance, Training, QrPanel } from './Hr.jsx'
 import { fmtDate, fmtShort, fmtTime, fmtWeekday, addDays, weekday, diffDays, isSunday } from '../../lib/dates.js'
 
 const mondayOf = (d) => { let x = d; while (weekday(x) !== 1) x = addDays(x, -1); return x }
@@ -60,6 +61,7 @@ function Attendance() {
   const tone = { present: 'var(--ok)', late: 'var(--warn)', leave: 'var(--info)', absent: 'var(--bad)' }
   return (
     <div className="col gap-l">
+      <QrPanel />
       <div className="grid g2">
         <Tile title="Today">
           <div className="row"><div className="grow"><div className="big-num">{todayA?.in ? fmtTime(todayA.in) : '—'}{todayA?.out ? ` → ${fmtTime(todayA.out)}` : ''}</div><div className="small muted">{todayA?.status === 'leave' ? 'On approved leave' : todayA?.in ? `Checked in (${todayA.status})${todayA.out ? ' · checked out' : ''}` : 'Not checked in yet'}</div></div>
@@ -217,6 +219,10 @@ const TABS = [
   ['timesheets', 'Timesheets', (u) => can(u, 'timesheet.self')],
   ['workload', 'Workload', (u) => can(u, 'people.view') || can(u, 'tasks.view_team')],
   ['handover', 'Exit handover', (u) => can(u, 'handover.manage')],
+  ['payroll', 'Payroll', (u) => can(u, 'payroll.view') || u.role === 'partner'],
+  ['payslips', 'My payslips', (u) => can(u, 'payslip.self')],
+  ['performance', 'Performance', (u) => can(u, 'appraisal.self')],
+  ['training', 'Training', (u) => can(u, 'knowledge.view')],
 ]
 
 export default function People() {
@@ -224,7 +230,7 @@ export default function People() {
   const tab = (useParams()['*'] || '').split('/')[0]
   const tabs = TABS.filter(([, , ok]) => ok(user))
   const active = tab === '' && !can(user, 'people.view') ? 'attendance' : tab
-  const View = { '': Team, attendance: Attendance, leave: Leave, timesheets: Timesheets, workload: Workload, handover: Handover }[active]
+  const View = { '': Team, attendance: Attendance, leave: Leave, timesheets: Timesheets, workload: Workload, handover: Handover, payroll: Payroll, payslips: Payslips, performance: Performance, training: Training }[active]
   const allowed = tabs.some(([k]) => k === active)
   return (
     <>

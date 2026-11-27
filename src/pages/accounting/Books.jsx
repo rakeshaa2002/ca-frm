@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
-import { NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Lock, Plus, BookOpen, AlertTriangle } from 'lucide-react'
 import { useDb, useSession, useToday } from '../../store/hooks.js'
 import { Tile, Chip, Button, Kbd, Empty, Updated } from '../../components/ui.jsx'
@@ -22,6 +22,12 @@ const Banking = lazy(() => import('./Banking.jsx'))
 const GstView = lazy(() => import('./GstView.jsx'))
 const Statements = lazy(() => import('./Statements.jsx'))
 const Close = lazy(() => import('./Close.jsx'))
+const Sales = lazy(() => import('./Trade.jsx').then((m) => ({ default: m.Sales })))
+const Purchases = lazy(() => import('./Trade.jsx').then((m) => ({ default: m.Purchases })))
+const Inventory = lazy(() => import('./Inventory.jsx'))
+const Tds = lazy(() => import('./Tds.jsx'))
+const Controls = lazy(() => import('./Controls.jsx'))
+const CONTROL_VIEWS = ['assets', 'budgets', 'costcentres', 'recurring', 'quality']
 
 export const DIRTY = { value: false }
 export function useBooks() {
@@ -80,14 +86,14 @@ function AnomalyAndReview({ items }) {
 
 export default function Books() {
   const { eid, st, fy, db, today } = useBooks()
-  const { user } = useSession(); const nav = useNavigate()
+  const { user } = useSession(); const nav = useNavigate(); const loc = useLocation()
   if (!st) return <Empty title="Books not found" />
   if (!canSeeEntity(db, user, eid)) return <Empty title="You don’t have access to these books">Entity isolation: books are visible only to the client’s engagement team.</Empty>
   const entity = entityOf(db, eid)
   const options = [...db.entities.filter((e) => e.booksEnabled && canSeeEntity(db, user, e.id)), ...(can(user, 'accounting.firm_books') ? [db.firmEntity] : [])]
   const switchEntity = (id) => { if (DIRTY.value && !confirm('You have an unsaved voucher. Switch client anyway? The draft stays saved on this device.')) return; DIRTY.value = false; nav(`/accounting/${id}`) }
   const switchFy = (id) => { try { sessionStorage.setItem(`caos.fy.${eid}`, id) } catch { /* ignore */ } nav(0) }
-  const tabs = [['', 'Dashboard'], ['voucher', 'New voucher'], ['daybook', 'Day book'], ['ledgers', 'Ledgers'], ['banking', 'Banking'], ['gst', 'GST'], ['reports', 'Reports'], ['close', st.inventory ? 'Close · masters · stock' : 'Close & masters']]
+  const tabs = [['', 'Dashboard'], ['voucher', 'New voucher'], ['sales', 'Sales'], ['purchases', 'Purchases'], ...(st.inventory ? [['inventory', 'Inventory']] : []), ['daybook', 'Day book'], ['ledgers', 'Ledgers'], ['banking', 'Banking'], ['gst', 'GST'], ['tds', 'TDS'], ['assets', 'Assets & controls'], ['quality', 'Quality check'], ['reports', 'Reports'], ['close', 'Close & masters']]
   return (
     <>
       <div className="ctx-bar">
@@ -101,7 +107,7 @@ export default function Books() {
         <span className="tiny faint desktop-only"><Kbd>F4</Kbd> contra <Kbd>F5</Kbd> payment <Kbd>F6</Kbd> receipt <Kbd>F7</Kbd> journal <Kbd>F8</Kbd> sales <Kbd>F9</Kbd> purchase</span>
         {can(user, 'accounting.create') && <Button size="sm" variant="primary" icon={Plus} onClick={() => nav(`/accounting/${eid}/voucher?type=payment`)}>Voucher</Button>}
       </div>
-      <div className="tabs">{tabs.map(([p, l]) => <NavLink key={p} to={`/accounting/${eid}${p ? `/${p}` : ''}`} end className={({ isActive }) => (isActive ? 'active' : '')}>{l}</NavLink>)}</div>
+      <div className="tabs">{tabs.map(([p, l]) => <NavLink key={p} to={`/accounting/${eid}${p ? `/${p}` : ''}`} end className={({ isActive }) => (isActive || (p === 'assets' && CONTROL_VIEWS.slice(0, 4).some((v) => loc.pathname.endsWith(`/${v}`))) ? 'active' : '')}>{l}</NavLink>)}</div>
       {entity?.id === db.firm.entityId && <div className="row small mb" style={{ color: 'var(--info)' }}><AlertTriangle size={14} />These are the firm’s own books — client invoices and receipts post here automatically from Billing. Client books are separate entities.</div>}
       <Suspense fallback={<div className="empty">Loading…</div>}>
         <Routes>
@@ -114,6 +120,11 @@ export default function Books() {
           <Route path="gst" element={<GstView />} />
           <Route path="reports" element={<Statements />} />
           <Route path="close" element={<Close />} />
+          <Route path="sales" element={<Sales />} />
+          <Route path="purchases" element={<Purchases />} />
+          <Route path="inventory" element={<Inventory />} />
+          <Route path="tds" element={<Tds />} />
+          {CONTROL_VIEWS.map((v) => <Route key={v} path={v} element={<Controls />} />)}
         </Routes>
       </Suspense>
       <div className="tiny faint mt">FY {fy.label} · {fy.status === 'closed' ? 'closed' : 'open'} · {db.books.journals.filter((j) => j.entityId === eid && j.status === 'posted').length} posted vouchers · last posting by {userName(db, [...db.books.journals].filter((j) => j.entityId === eid && j.postedBy).sort((a, b) => (b.postedAt || 0) - (a.postedAt || 0))[0]?.postedBy)} · as of {fmtDate(today)}</div>

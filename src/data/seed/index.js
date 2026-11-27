@@ -12,8 +12,13 @@ import { seedSundaram } from './books-sundaram.js'
 import { seedFirmBooks } from './books-firm.js'
 import { seedDocuments, seedComms, seedNotifications } from './comms.js'
 import { seedAdmin } from './admin.js'
+import { seedTrade } from './trade.js'
+import { seedAudit } from './audit.js'
+import { seedControls } from './controls.js'
+import { seedTax } from './tax.js'
+import { seedPractice } from './practice.js'
 
-export const SEED_VERSION = 5
+export const SEED_VERSION = 11
 
 export function buildSeed(today = todayIso()) {
   const curFy = fyOf(today)
@@ -37,10 +42,15 @@ export function buildSeed(today = todayIso()) {
   seedBluepeak(db, { prevFy: pfy, curFy, today })
   seedSundaram(db, { prevFy: pfy, curFy, today })
   seedFirmBooks(db, { curFy, today })
+  seedTrade(db, { today })
+  seedAudit(db, { today })
+  seedControls(db, { curFy, prevFy: pfy, today })
+  seedTax(db, { today })
   seedDocuments(db, { curFy, today, focus })
   seedComms(db, { today, focus })
   seedNotifications(db, { today })
   seedAdmin(db, { today })
+  seedPractice(db, { today })
   db.meta.focusMonth = focus
   return db
 }

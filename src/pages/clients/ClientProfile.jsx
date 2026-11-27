@@ -15,6 +15,8 @@ import { stateName } from '../../lib/validate.js'
 import { maskPan, maskGstin, maskAcc, maskPhone, inr, inrShort } from '../../lib/format.js'
 import { fmtShort, fmtDate, timeAgo, fyOf, diffDays } from '../../lib/dates.js'
 import { LogExtra } from '../billing/Billing.jsx'
+import Engagements from './Engagements.jsx'
+import { HealthCard, Agreements, ClientQueries, ClientTax, FirmMemory } from './Client360.jsx'
 
 function Reveal({ entityId, field, masked }) {
   const api = useApi(); const run = useRun(); const { user } = useSession()
@@ -44,7 +46,7 @@ export default function ClientProfile() {
   if (!canSeeEntity(db, user, id)) return <Empty title="You don’t have access to this client" />
   const c = e.contacts?.[0]
   const sendLink = () => { const t = run(() => api.clients.sendMagicLink(id), 'Magic link sent'); if (t) setLinkSent(t) }
-  const T = [['overview', 'Overview'], ['work', 'Work', data.tasks.filter((t) => !['filed', 'completed', 'archived'].includes(t.status)).length], ['compliance', 'Compliance'], ['documents', 'Documents', data.docs.length], ['comms', 'Communications'], ['billing', 'Billing'], ['activity', 'Activity']]
+  const T = [['overview', 'Overview'], ['work', 'Work', data.tasks.filter((t) => !['filed', 'completed', 'archived'].includes(t.status)).length], ['compliance', 'Compliance'], ['documents', 'Documents', data.docs.length], ['comms', 'Communications'], ['billing', 'Billing'], ['agreements', 'Agreements'], ['queries', 'Queries', (db.queries || []).filter((q) => q.entityId === id && q.status !== 'closed').length || null], ['tax', 'Tax records'], ['memory', 'Firm memory'], ['activity', 'Activity']]
   return (
     <>
       <div className="row mb wrap">
@@ -58,8 +60,13 @@ export default function ClientProfile() {
         </div>
       </div>
       <Tabs value={tab} onChange={(t) => setSp({ tab: t })} tabs={T} />
+      {tab === 'agreements' && <Agreements entity={e} />}
+      {tab === 'queries' && <ClientQueries entity={e} />}
+      {tab === 'tax' && <ClientTax entity={e} />}
+      {tab === 'memory' && <FirmMemory entityId={id} />}
       {tab === 'overview' && (
         <div className="bento">
+          <div className="s4"><HealthCard entityId={id} /></div>
           <div className="s4"><Tile title="Identifiers">
             <div className="col gap-s small">
               <div className="row sb"><span className="muted">PAN</span><Reveal entityId={id} field="pan" masked={maskPan(e.pan)} /></div>
@@ -82,7 +89,7 @@ export default function ClientProfile() {
             {data.reqs.filter((r) => ['requested', 'rejected', 'uploaded'].includes(r.status)).map((r) => <div key={r.id} className="row sb small" style={{ padding: '4px 0' }}><span className="ellipsis">{r.title}</span><Chip tone={REQ_STATUS[r.status].tone} dot>{diffDays(today, r.requestedOn)} d · {r.nudges.length} nudges</Chip></div>)}
           </Tile></div>
           {data.series && <div className="s6"><Tile title="Cash & bank trend (from client books)" onClick={() => nav(`/accounting/${id}`)}><Sparkline data={data.series.map((m) => m.cash)} width={420} height={60} tone="info" /><div className="row sb small mt-s"><span className="muted">Sales YTD</span><b>{inrShort(data.series.reduce((s, m) => s + m.sales, 0) / 100)}</b></div></Tile></div>}
-          <div className={data.series ? 's6' : 's8'}><Tile title="Engagements">{data.engagements.map((g) => <div key={g.id} className="row sb small" style={{ padding: '5px 0' }}><span><b>{g.name}</b> <span className="muted">· {g.billingTerms}</span></span><span className="row gap-s"><span className="num">{inr(g.fee)}{g.frequency === 'monthly' ? '/mo' : ''}</span><Avatar name={userName(db, g.team?.preparer)} size={20} /></span></div>)}{data.lead && <div className="tiny faint mt-s">Converted from lead via {data.lead.source.channel}{data.lead.source.utm?.campaign ? ` (${data.lead.source.utm.campaign})` : ''}</div>}</Tile></div>
+          <div className={data.series ? 's6' : 's8'}><Engagements entity={e} lead={data.lead} /></div>
           <div className="s4"><Tile title="Contacts & consent">{e.contacts.map((ct) => <div key={ct.id} className="col gap-s small"><span className="row"><Avatar name={ct.name} size={26} /><b>{ct.name}</b><span className="muted">{ct.designation}</span></span><span className="row gap-s"><Phone size={12} />{maskPhone(ct.phone)} <Mail size={12} />{ct.email}</span><span className="row gap-s"><MessageCircle size={12} />WhatsApp {ct.whatsappConsent?.given ? <Chip tone="ok">consented</Chip> : <Chip tone="bad">opted out</Chip>}{can(user, 'clients.manage') && <Toggle on={!!ct.whatsappConsent?.given} onChange={(v) => run(() => api.clients.setConsent(id, { whatsapp: v }), 'Consent updated')} label="WhatsApp consent" />}</span></div>)}</Tile></div>
           <div className="s4"><Tile title="Directors / partners & DSC">{e.dscs.map((d) => <div key={d.id} className="row sb small" style={{ padding: '3px 0' }}><span>{d.holder}<span className="tiny faint"> · {d.role}{d.din ? ` · DIN ${d.din}` : ''}</span></span><Chip tone={d.expiresOn < today ? 'bad' : diffDays(d.expiresOn, today) <= 30 ? 'warn' : 'ok'} dot>DSC {d.expiresOn < today ? 'expired' : `to ${fmtShort(d.expiresOn)}`}</Chip></div>)}{!e.dscs.length && <div className="small faint">None recorded</div>}</Tile></div>
           <div className="s4"><Tile title="Credential vault"><div className="col gap-s small">{e.vault.map((v) => <div key={v.id} className="row sb"><span className="row gap-s"><KeyRound size={13} />{v.portal}</span><span className="mono faint">••••••</span></div>)}<span className="tiny faint">Reveal from a task’s focus mode — reason required, logged, auto-hides.</span>{e.vault.some((v) => v.rotateDue) && <Chip tone="warn" dot>Rotation due after staff exit</Chip>}</div></Tile></div>

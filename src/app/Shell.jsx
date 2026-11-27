@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Home, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, Route as RouteIcon, LogOut, ExternalLink, RefreshCw, LifeBuoy } from 'lucide-react'
+import { Home, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, Route as RouteIcon, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Zap, Sparkles } from 'lucide-react'
 import { useApi, useDb, useSession, useToast, useToday } from '../store/hooks.js'
 import { resetDemo } from '../store/index.js'
 import { can, ROLES } from '../domain/rbac.js'
@@ -9,6 +9,8 @@ import { visibleTasks, todayBuckets, unreadFor, docsPending } from '../state/sel
 import { timeAgo } from '../lib/dates.js'
 import CommandBar from './CommandBar.jsx'
 import DemoGuide from './DemoGuide.jsx'
+import { partnerActions } from '../domain/practice.js'
+import Assistant from './Assistant.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 
 export function navFor(user) {
@@ -17,6 +19,7 @@ export function navFor(user) {
   const staff = user.role !== 'client'
   return [
     { to: '/', label: 'Home', icon: Home, end: true, show: true },
+    { to: '/action-centre', label: 'Action Centre', icon: Zap, show: ['partner', 'ca'].includes(user.role), key: 'actions' },
     { to: '/leads', label: 'Leads', icon: Megaphone, show: can(user, 'leads.view'), key: 'leads' },
     { to: '/clients', label: 'Clients', icon: Building2, show: can(user, 'clients.view') },
     { to: '/work', label: 'Work', icon: ListTodo, show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
@@ -24,6 +27,8 @@ export function navFor(user) {
     { to: '/accounting', label: 'Accounting', icon: Calculator, show: can(user, 'accounting.view') },
     { to: '/documents', label: 'Documents', icon: FolderOpen, show: can(user, 'documents.view'), key: 'docs' },
     { to: '/billing', label: 'Billing', icon: Receipt, show: can(user, 'billing.view') },
+    { to: '/comms', label: 'Communication', icon: MessagesSquare, show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
+    { to: '/knowledge', label: 'Knowledge', icon: Library, show: can(user, 'knowledge.view') },
     { to: '/people', label: 'People', icon: UsersRound, show: staff },
     { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, show: can(user, 'reports.view') },
     { to: '/settings', label: 'Settings', icon: Settings, show: can(user, 'settings.manage') || can(user, 'settings.users') || can(user, 'audit.view') },
@@ -36,7 +41,7 @@ function PersonaMenu({ open, onClose }) {
   const api = useApi()
   const nav = useNavigate()
   const toast = useToast()
-  const groups = ['partner', 'ca', 'manager', 'senior', 'article', 'billing', 'hr', 'support']
+  const groups = ['partner', 'ca', 'manager', 'senior', 'article', 'billing', 'hr', 'admin', 'support']
   const switchTo = (u) => { try { api.session.switchTo(u.id); signIn(u.id); onClose(); nav('/'); toast(`Now viewing as ${u.name} (${ROLES[u.role].short})`, 'info') } catch (e) { toast(e.message, 'bad') } }
   return (
     <Popover open={open} onClose={onClose} style={{ right: 0, top: 46, width: 340, maxHeight: '75vh', overflowY: 'auto' }}>
@@ -87,6 +92,7 @@ export default function Shell() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [cmd, setCmd] = useState(null)
+  const [assistant, setAssistant] = useState(false)
   const [menu, setMenu] = useState(null)
   const [guide, setGuide] = useState(() => { try { return localStorage.getItem('caos.guide') === '1' } catch { return false } })
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light')
@@ -119,6 +125,8 @@ export default function Shell() {
       leads: db.leads.filter((l) => l.stage === 'new' && (user.role === 'partner' || l.ownerId === user.id)).length,
       compliance: b.critical.length,
       docs: docsPending(db, user, today).filter((r) => r.status === 'uploaded').length,
+      comms: (db.queries || []).filter((q) => q.status !== 'closed' && (q.assigneeId === user.id || user.role === 'partner')).length,
+      actions: ['partner', 'ca'].includes(user.role) ? partnerActions(db, user, today).filter((a) => a.urgency >= 2).length : 0,
     }
   }, [db, user, today])
 
@@ -156,6 +164,7 @@ export default function Shell() {
           </button>
           <IconButton icon={Mic} label="Voice command" onClick={() => setCmd({ voice: true })} />
           <div className="grow" />
+          <button className="btn sm" onClick={() => setAssistant(true)} title="AI Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Assistant</span></button>
           <button className={`btn sm ${guide ? 'primary' : ''} desktop-only`} onClick={() => setGuide((g) => !g)}><RouteIcon size={14} />Demo guide</button>
           <IconButton icon={theme === 'dark' ? Sun : Moon} label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
           <div style={{ position: 'relative' }}>
@@ -169,6 +178,7 @@ export default function Shell() {
           <IconButton icon={LogOut} label="Sign out" onClick={() => { signOut(); nav('/login') }} />
         </header>
         <main className="content" id="main"><ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary></main>
+        {assistant && <Assistant onClose={() => setAssistant(false)} />}
       </div>
       {cmd && <CommandBar voice={cmd.voice} onClose={() => setCmd(null)} setTheme={setTheme} />}
       {guide && <DemoGuide onClose={() => setGuide(false)} />}

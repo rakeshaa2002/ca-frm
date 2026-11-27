@@ -538,8 +538,11 @@ function itemMovements(books, entityId, to) {
   for (const j of books.journals) {
     if (j.entityId !== entityId || j.status !== 'posted' || j.date > to || !j.meta?.items?.length) continue
     const kind = j.type === 'reversal' ? j.meta.reversalOfType : j.type
-    for (const it of j.meta.items) mv.push({ date: j.date, at: j.postedAt || 0, kind, ...it })
+    // reversal journals store negated qty/amount; normalise to positive and flag the direction flip instead
+    for (const it of j.meta.items) mv.push({ date: j.date, at: j.postedAt || 0, kind, ...it, reversal: j.type === 'reversal', qty: Math.abs(it.qty), amount: Math.abs(it.amount) })
   }
+  // physical stock adjustments (shortage / excess / damage) — quantity only, valued at weighted average
+  for (const a of books.stockAdj || []) if (a.entityId === entityId && a.date <= to) mv.push({ date: a.date, at: a.at || 0, kind: a.qty > 0 ? 'adjust_in' : 'adjust_out', itemId: a.itemId, qty: Math.abs(a.qty), amount: 0 })
   return mv.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at)
 }
 export function stockSummary(books, entityId, { from, to }) {
@@ -550,10 +553,11 @@ export function stockSummary(books, entityId, { from, to }) {
     const s = state.get(m.itemId); if (!s) continue
     if (from && m.date >= from) snap(s)
     const avg = s.qty > 0 ? s.value / s.qty : 0
-    const inward = m.kind === 'purchase' || m.kind === 'credit_note'
+    // a reversal flips the direction of the original movement; adjustments carry their own direction
+    const inward = m.kind === 'adjust_in' || (m.kind !== 'adjust_out' && (m.kind === 'purchase' || m.kind === 'credit_note') !== !!m.reversal)
     const qty = m.qty
     if (inward) {
-      const val = m.kind === 'purchase' ? m.amount : Math.round(avg * qty)
+      const val = m.kind === 'purchase' && !m.reversal ? m.amount : Math.round(avg * qty)
       s.qty += qty; s.value += val
       if (!from || m.date >= from) { s.inQty += qty; s.inValue += val }
     } else {
