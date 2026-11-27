@@ -1,0 +1,46 @@
+// Builds the complete demo database relative to `today`, deterministically.
+import { todayIso, fyOf, prevFy } from '../../lib/dates.js'
+import { buildFirm, buildUsers, buildHolidays } from './firm.js'
+import { buildEntities, buildEngagements } from './entities.js'
+import { seedGrowth } from './growth.js'
+import { seedWork } from './work.js'
+import { seedPeople } from './people.js'
+import { seedBilling } from './billing.js'
+import { seedSharma } from './books-sharma.js'
+import { seedBluepeak } from './books-bluepeak.js'
+import { seedSundaram } from './books-sundaram.js'
+import { seedFirmBooks } from './books-firm.js'
+import { seedDocuments, seedComms, seedNotifications } from './comms.js'
+import { seedAdmin } from './admin.js'
+
+export const SEED_VERSION = 5
+
+export function buildSeed(today = todayIso()) {
+  const curFy = fyOf(today)
+  const pfy = prevFy(curFy)
+  const { entities, firmEntity } = buildEntities(today)
+  const db = {
+    meta: { version: SEED_VERSION, seededOn: today, createdAt: Date.now(), updatedAt: Date.now(), tenantId: 't_iyermenon' },
+    firm: buildFirm(), users: buildUsers(today), holidays: buildHolidays(curFy), entities, firmEntity,
+    engagements: [], obligations: [], tasks: [], docRequests: [], documents: [], communications: [], notifications: [],
+    leads: [], spamLeads: [], invoices: [], extraWork: [], timesheets: [], attendance: [], attendanceCorrections: [], leaves: [],
+    books: { settings: {}, accounts: [], journals: [], items: [], counters: {}, bank: {}, gst2b: {} },
+    portalLinks: [], audit: [], webhooks: [], idempotency: {}, rateLimits: {}, supportGrants: [], backups: [], restoreDrills: [],
+    handovers: [], conflicts: [], overrides: [], site: { pages: [] }, settings: {}, metricsHistory: [],
+  }
+  db.engagements = buildEngagements(entities, today)
+  seedGrowth(db, { today })
+  const { focus } = seedWork(db, { curFy, today })
+  seedPeople(db, { curFy, today })
+  seedBilling(db, { curFy, today })
+  seedSharma(db, { prevFy: pfy, curFy, today })
+  seedBluepeak(db, { prevFy: pfy, curFy, today })
+  seedSundaram(db, { prevFy: pfy, curFy, today })
+  seedFirmBooks(db, { curFy, today })
+  seedDocuments(db, { curFy, today, focus })
+  seedComms(db, { today, focus })
+  seedNotifications(db, { today })
+  seedAdmin(db, { today })
+  db.meta.focusMonth = focus
+  return db
+}

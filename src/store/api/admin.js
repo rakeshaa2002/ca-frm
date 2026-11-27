@@ -1,0 +1,191 @@
+// Admin: branding, website CMS, support access, backups/restore drill, data export (portability),
+// session/MFA and notifications (blueprint §1, §13, §16).
+import { fail } from '../../domain/errors.js'
+import { requirePerm, can, STAFF_ROLES } from '../../domain/rbac.js'
+import { recordClientApproval } from '../../domain/tasks.js'
+import { uid, hashStr } from '../../lib/rng.js'
+import { maskPhone } from '../../lib/format.js'
+
+const DEMO_MFA = '246810'
+export const checksum = (obj) => {
+  const s = JSON.stringify(obj); let h = 0
+  for (let i = 0; i < s.length; i += 97) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  return `${s.length.toString(16)}-${h.toString(16)}`
+}
+const countsOf = (d) => ({ entities: d.entities.length, tasks: d.tasks.length, journals: d.books.journals.length, documents: d.documents.length, invoices: d.invoices.length, leads: d.leads.length })
+
+export function adminApi(ctx) {
+  const { tx, done, now, notify, comm } = ctx
+  return {
+    session: {
+      mfaHint: DEMO_MFA,
+      needsMfa: (userId) => { const u = ctx.db().users.find((x) => x.id === userId); return !!(u && ctx.db().settings.security?.mfaRoles?.includes(u.role)) },
+      login(userId, { otp = '' } = {}) {
+        return tx(userId, 'auth.login', (d, u) => {
+          if (u.role === 'client') fail('FORBIDDEN', 'Clients sign in with their magic link')
+          const mfa = d.settings.security?.mfaRoles?.includes(u.role)
+          if (mfa && otp !== DEMO_MFA) fail('MFA_REQUIRED', 'Enter the 6-digit code from your authenticator app')
+          return done(u.id, { target: { type: 'user', id: u.id }, summary: `Signed in${mfa ? ' with MFA' : ''}` })
+        })
+      },
+      switchTo(userId) { return tx(userId, 'auth.demo_switch', (d, u) => done(u.id, { target: { type: 'user', id: u.id }, summary: 'Demo persona switch (bypasses MFA — demo only)' })) },
+    },
+    notifications: {
+      markRead(actorId, id) { return ctx.store.transact((d) => { const n = d.notifications.find((x) => x.id === id && x.userId === actorId); if (n) n.read = true }) },
+      markAllRead(actorId) { return ctx.store.transact((d) => { for (const n of d.notifications) if (n.userId === actorId) n.read = true }) },
+    },
+    updateBrand(actorId, patch) {
+      return tx(actorId, 'settings.brand', (d, u) => {
+        requirePerm(u, 'settings.manage', 'change branding')
+        const before = { name: d.firm.name, accent: d.firm.accent }
+        for (const k of ['name', 'shortName', 'initials', 'tagline', 'accent', 'logo']) if (k in patch) d.firm[k] = patch[k]
+        if (patch.name && d.firmEntity) { d.firmEntity.legalName = patch.name; d.firmEntity.tradeName = `${patch.name} (firm)` }
+        return done(true, { target: { type: 'firm', id: d.firm.id }, summary: 'Firm branding updated', before, after: { name: d.firm.name, accent: d.firm.accent } })
+      })
+    },
+    updateSitePage(actorId, slug, patch) {
+      return tx(actorId, 'site.update', (d, u) => {
+        requirePerm(u, 'settings.manage', 'edit website pages')
+        const p = d.site.pages.find((x) => x.slug === slug) || fail('NOT_FOUND', 'Page not found')
+        if (patch.published && !p.icaiReviewed && !patch.icaiReviewed) fail('VALIDATION', 'Confirm professional-advertising review before publishing')
+        Object.assign(p, patch, { updatedAt: now(), reviewedBy: patch.icaiReviewed ? u.id : p.reviewedBy })
+        return done(true, { target: { type: 'page', id: slug }, summary: `Website page /${slug} updated${patch.published != null ? ` (${patch.published ? 'published' : 'unpublished'})` : ''}` })
+      })
+    },
+    requestSupport(actorId, { reason, hours = 2, scope = ['Integration logs'] }) {
+      return tx(actorId, 'support.request', (d, u) => {
+        if (u.role !== 'support') fail('FORBIDDEN', 'Only Arquette support raises access requests')
+        if (!reason?.trim()) fail('VALIDATION', 'State the reason')
+        const g = { id: uid('sg'), requestedBy: u.id, reason, scope, hours: Math.min(4, Number(hours) || 2), requestedAt: now(), status: 'pending' }
+        d.supportGrants.unshift(g)
+        notify(d, 'u_rajiv', { type: 'support', title: 'Support access requested', body: reason, link: '/settings/support' })
+        return done(g.id, { summary: `Support requested ${g.hours} h access: ${reason}` })
+      })
+    },
+    decideSupport(actorId, id, approve) {
+      return tx(actorId, 'support.decide', (d, u) => {
+        requirePerm(u, 'support.grant', 'grant support access')
+        const g = d.supportGrants.find((x) => x.id === id) || fail('NOT_FOUND', 'Request not found')
+        if (g.status !== 'pending') fail('INVALID_TRANSITION', 'Already decided')
+        g.status = approve ? 'active' : 'denied'; g.approvedBy = u.id; g.approvedAt = now()
+        if (approve) g.expiresAt = now() + g.hours * 3600000
+        return done(g.status, { target: { type: 'supportGrant', id }, summary: `Support access ${approve ? `granted for ${g.hours} h (auto-expires; no client financial data)` : 'denied'}` })
+      })
+    },
+    revokeSupport(actorId, id) {
+      return tx(actorId, 'support.revoke', (d, u) => {
+        requirePerm(u, 'support.grant', 'revoke support access')
+        const g = d.supportGrants.find((x) => x.id === id) || fail('NOT_FOUND', 'Grant not found')
+        g.status = 'revoked'; g.expiresAt = now()
+        return done(true, { target: { type: 'supportGrant', id }, summary: 'Support access revoked' })
+      })
+    },
+    runBackup(actorId) {
+      return tx(actorId, 'backup.run', (d, u) => {
+        requirePerm(u, 'settings.manage', 'run backups')
+        const b = { id: uid('bk'), at: now(), sizeMb: Math.round(JSON.stringify(d).length / 1048576 * 140), location: 'Encrypted object storage (primary) + offsite copy', status: 'completed', checksum: checksum(d) }
+        d.backups.unshift(b)
+        return done(b.id, { summary: `Manual encrypted backup completed (${b.checksum})` })
+      })
+    },
+    // Restore drill: serialise → restore into an isolated copy → compare counts and checksum.
+    restoreDrill(actorId) {
+      return tx(actorId, 'backup.restore_drill', (d, u) => {
+        requirePerm(u, 'settings.manage', 'run restore drills')
+        const t0 = Date.now()
+        const snapshot = JSON.stringify(d)
+        const restored = JSON.parse(snapshot)
+        const ok = checksum(restored) === checksum(d) && JSON.stringify(countsOf(restored)) === JSON.stringify(countsOf(d))
+        const drill = { id: uid('rd'), at: now(), by: u.id, target: 'Isolated in-memory sandbox', rpoHours: 24, rtoMinutes: Math.max(1, Math.round((Date.now() - t0) / 60000)), result: ok ? 'passed' : 'failed', note: `${Object.entries(countsOf(restored)).map(([k, v]) => `${v} ${k}`).join(', ')} verified; checksum ${checksum(restored)}` }
+        d.restoreDrills.unshift(drill)
+        return done(drill, { summary: `Restore drill ${drill.result}: ${drill.note}` })
+      })
+    },
+    exportData(actorId) {
+      return tx(actorId, 'data.export', (d, u) => {
+        requirePerm(u, 'settings.manage', 'export firm data')
+        const copy = JSON.parse(JSON.stringify(d))
+        for (const e of copy.entities) for (const v of e.vault || []) v.secret = '[redacted in export — re-enter after import]'
+        return done(JSON.stringify(copy, null, 1), { summary: 'Full firm data exported (JSON, vault secrets redacted)' })
+      })
+    },
+    updateSetting(actorId, path, value) {
+      return tx(actorId, 'settings.update', (d, u) => {
+        requirePerm(u, 'settings.manage', 'change settings')
+        const keys = path.split('.'); let o = d.settings
+        for (const k of keys.slice(0, -1)) o = o[k] ||= {}
+        const before = o[keys.at(-1)]; o[keys.at(-1)] = value
+        return done(true, { summary: `Setting ${path} changed`, before: { [path]: before }, after: { [path]: value } })
+      })
+    },
+    // Role / reporting-line / MFA changes for staff accounts — audited with before/after.
+    updateUser(actorId, userId, patch) {
+      return tx(actorId, 'users.update', (d, u) => {
+        requirePerm(u, 'settings.users', 'manage users')
+        const t = d.users.find((x) => x.id === userId) || fail('NOT_FOUND', 'User not found')
+        if (['client', 'support'].includes(t.role)) fail('FORBIDDEN', 'Client and support accounts are managed elsewhere')
+        if (t.id === u.id && 'role' in patch && patch.role !== t.role) fail('MAKER_CHECKER', 'You cannot change your own role')
+        if ('role' in patch && !STAFF_ROLES.includes(patch.role)) fail('VALIDATION', 'Unknown role')
+        if (patch.role === 'partner' && u.role !== 'partner') fail('FORBIDDEN', 'Only a partner can grant the partner role')
+        if (t.role === 'partner' && patch.role && patch.role !== 'partner' && d.users.filter((x) => x.role === 'partner' && x.active !== false).length < 2) fail('VALIDATION', 'The firm must keep at least one active partner')
+        const before = {}, after = {}
+        for (const k of ['role', 'managerId', 'mfa', 'capacity']) if (k in patch && patch[k] !== t[k]) { before[k] = t[k]; after[k] = patch[k]; t[k] = patch[k] }
+        if (!Object.keys(after).length) return done(false, { summary: 'No change' })
+        notify(d, t.id, { type: 'security', title: 'Your account was updated', body: Object.keys(after).join(', '), link: '/' })
+        return done(true, { target: { type: 'user', id: t.id, label: t.name }, summary: `User ${t.name} updated: ${Object.entries(after).map(([k, v]) => `${k} → ${v}`).join(', ')}`, before, after })
+      })
+    },
+    // Client portal (magic link + OTP; client sees only own entity)
+    portal: {
+      openLink(token) {
+        const d = ctx.db(); const l = d.portalLinks.find((x) => x.token === token)
+        if (!l) fail('NOT_FOUND', 'This link is not valid')
+        if (l.expiresAt < now()) fail('EXPIRED', 'This link has expired — ask your CA for a new one')
+        const u = d.users.find((x) => x.id === l.userId); const e = d.entities.find((x) => x.id === l.entityId)
+        return { entityName: e.tradeName, userName: u.name, phone: maskPhone(u.phone), userId: u.id }
+      },
+      sendOtp(token, purpose = 'login') {
+        return ctx.store.transact((d) => {
+          const l = d.portalLinks.find((x) => x.token === token) || fail('NOT_FOUND', 'Invalid link')
+          const code = String(100000 + (hashStr(`${token}${now()}`) % 900000))
+          d.otps = { ...(d.otps || {}), [`${token}:${purpose}`]: { code, exp: now() + 300000, tries: 0 } }
+          return code
+        })
+      },
+      verifyOtp(token, code, purpose = 'login') {
+        return ctx.store.transact((d) => {
+          const l = d.portalLinks.find((x) => x.token === token) || fail('NOT_FOUND', 'Invalid link')
+          const o = d.otps?.[`${token}:${purpose}`]
+          if (!o || o.exp < now()) fail('EXPIRED', 'Code expired — request a new one')
+          if (o.tries >= 5) fail('RATE_LIMITED', 'Too many attempts')
+          if (o.code !== String(code).trim()) { o.tries++; fail('VALIDATION', 'Incorrect code') }
+          delete d.otps[`${token}:${purpose}`]
+          l.lastUsedAt = now()
+          const u = d.users.find((x) => x.id === l.userId)
+          ctx.audit(d, u, purpose === 'login' ? 'portal.login' : 'portal.otp_verified', { entityId: l.entityId, summary: purpose === 'login' ? 'Client signed in with magic link + OTP' : `OTP verified for ${purpose}` })
+          return u.id
+        })
+      },
+      approveFiling(clientUserId, taskId, { approved, token, code }) {
+        if (approved) this.verifyOtp(token, code, `approve:${taskId}`)
+        return tx(clientUserId, 'portal.approve_filing', (d, u) => {
+          const t = d.tasks.find((x) => x.id === taskId) || fail('NOT_FOUND', 'Item not found')
+          if (t.entityId !== u.entityId) fail('FORBIDDEN', 'Not your filing')
+          recordClientApproval(t, { approved, by: u.id, now: now(), note: approved ? 'Approved with OTP on the client portal' : 'Client asked for changes' })
+          notify(d, t.assigneeId, { type: 'approval', title: `Client ${approved ? 'approved' : 'rejected'}: ${t.title}`, body: approved ? 'OTP verified — you can file now' : 'Client asked for changes', link: `/work/task/${t.id}` })
+          return done(true, { target: { type: 'task', id: t.id, label: t.title }, entityId: t.entityId, summary: `Client ${approved ? 'approved' : 'rejected'} ${t.title}${approved ? ' (OTP verified)' : ''}` })
+        })
+      },
+      message(clientUserId, text) {
+        return tx(clientUserId, 'portal.message', (d, u) => {
+          if (!text?.trim()) fail('VALIDATION', 'Message is empty')
+          comm(d, { entityId: u.entityId, channel: 'portal', direction: 'in', from: u.id, body: text.trim() })
+          const g = d.engagements.find((x) => x.entityId === u.entityId)
+          notify(d, g?.team?.preparer || 'u_rajiv', { type: 'message', title: `Message from ${u.name}`, body: text.slice(0, 100), link: `/clients/${u.entityId}?tab=comms` })
+          return done(true, { entityId: u.entityId, summary: 'Secure message sent from client portal' })
+        })
+      },
+    },
+    canManage: (u) => can(u, 'settings.manage'),
+  }
+}
