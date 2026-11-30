@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ShieldCheck, Globe, Smartphone, ExternalLink, Lock } from 'lucide-react'
 import { useDb, useSessionState, api, useToast } from '../store/hooks.js'
-import { ROLES } from '../domain/rbac.js'
+import { ROLES, STAFF_ROLES } from '../domain/rbac.js'
 import { Avatar, Button, Field } from '../components/ui.jsx'
 
 export default function Login() {
@@ -12,7 +12,7 @@ export default function Login() {
   const [sel, setSel] = useState(null)
   const [otp, setOtp] = useState('')
   const staff = db.users.filter((u) => !['client'].includes(u.role) && u.active !== false)
-  const order = ['partner', 'ca', 'manager', 'senior', 'article', 'billing', 'hr', 'admin', 'support']
+  const order = [...STAFF_ROLES, 'support']
   const mfa = sel && api.session.needsMfa(sel.id)
   const go = () => {
     try {
@@ -45,7 +45,7 @@ export default function Login() {
               {order.map((r) => staff.filter((u) => u.role === r).map((u) => (
                 <button key={u.id} className="persona" onClick={() => { setSel(u); setOtp('') }}>
                   <Avatar name={u.name} size={34} />
-                  <span className="grow"><b style={{ display: 'block' }}>{u.name}</b><span className="small muted">{ROLES[u.role].label} · {u.title}</span></span>
+                  <span className="grow"><b style={{ display: 'block' }}>{u.name}</b><span className="small muted">{ROLES[u.role]?.label || u.role} · {u.title}</span></span>
                   {api.session.needsMfa(u.id) && <span className="chip t-accent"><ShieldCheck size={12} />MFA</span>}
                 </button>
               )))}
@@ -53,7 +53,7 @@ export default function Login() {
           )}
           {sel && (
             <div className="tile"><div className="tile-b col gap-l">
-              <div className="row"><Avatar name={sel.name} size={40} /><div><b>{sel.name}</b><div className="small muted">{ROLES[sel.role].label}</div></div></div>
+              <div className="row"><Avatar name={sel.name} size={40} /><div><b>{sel.name}</b><div className="small muted">{ROLES[sel.role]?.label || sel.role}</div></div></div>
               {mfa ? (
                 <Field label="Authenticator code" hint={`demo code ${api.session.mfaHint}`}>
                   <input className="input mono" inputMode="numeric" maxLength={6} autoFocus value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => e.key === 'Enter' && go()} placeholder="6-digit code" />

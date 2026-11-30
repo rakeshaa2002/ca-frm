@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Play, Square, LogIn, LogOut, Timer, FileText, BellRing, Crosshair } from 'lucide-react'
+import { Play, Square, Timer, FileText, BellRing, Crosshair } from 'lucide-react'
+import { CheckInPanel } from '../../app/CheckInButton.jsx'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
 import { Tile, Chip, Button, PageHeader, Field, DueChip } from '../../components/ui.jsx'
 import { TaskLine, TaskStatus, TaskRing } from '../../components/work.jsx'
@@ -19,15 +20,11 @@ export function TimerTile() {
   const [form, setForm] = useState({ taskId: '', hours: '1', notes: '' })
   const mine = db.tasks.filter((t) => t.assigneeId === user.id && !['filed', 'completed', 'archived'].includes(t.status))
   const logged = db.timesheets.filter((t) => t.userId === user.id && t.date === today).reduce((s, t) => s + t.hours, 0)
-  const att = db.attendance.find((a) => a.userId === user.id && a.date === today)
   const save = (v) => { setTimer(v); try { localStorage.setItem(`caos.timer.${user.id}`, JSON.stringify(v)) } catch { /* ignore */ } }
   const log = (taskId, hours, notes) => { const t = db.tasks.find((x) => x.id === taskId); return run(() => api.people.logTime({ date: today, entityId: t?.entityId || null, taskId: taskId || null, hours, billable: !!t, notes }), `Logged ${hours} h`) }
   return (
     <Tile title="My day" action={<span className="small muted">{logged.toFixed(2)} h logged today</span>}>
-      <div className="row wrap mb-s">
-        {!att?.in ? <Button size="sm" variant="primary" icon={LogIn} onClick={() => run(() => api.people.checkIn(), 'Checked in')}>Check in</Button>
-          : <><Chip tone={att.status === 'late' ? 'warn' : 'ok'} dot>In at {fmtTime(att.in)}</Chip>{!att.out ? <Button size="sm" icon={LogOut} onClick={() => run(() => api.people.checkOut(), 'Checked out')}>Check out</Button> : <Chip>Out {fmtTime(att.out)}</Chip>}</>}
-      </div>
+      <div className="mb"><CheckInPanel /></div>
       {timer ? (
         <div className="row"><Timer size={16} style={{ color: 'var(--accent)' }} /><span className="small grow">Timing <b>{db.tasks.find((t) => t.id === timer.taskId)?.title || 'internal work'}</b> since {fmtTime(timer.at)}</span>
           <Button size="sm" icon={Square} onClick={() => { const h = Math.max(0.25, Math.round(((Date.now() - timer.at) / 3600000) * 4) / 4); log(timer.taskId, h, 'Timer'); save(null) }}>Stop & log</Button></div>

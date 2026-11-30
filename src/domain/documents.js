@@ -11,7 +11,37 @@ export const REQ_STATUS = {
 export const OPEN_REQ = ['requested', 'rejected']
 export const ALLOWED_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'heic', 'webp', 'xlsx', 'xls', 'csv', 'docx']
 export const MAX_MB = 25
-export const FOLDERS = ['KYC & registrations', 'Financials', 'GST', 'Income tax', 'TDS', 'ROC / MCA', 'Audit', 'Agreements', 'Bank statements', 'Correspondence']
+// Standard folders. The firm's own folders (db.docFolders) are listed before "Other".
+export const FOLDERS = ['Client onboarding', 'GST', 'TDS', 'Income tax', 'Statutory & ROC', 'Financials', 'Other']
+export const folderList = (db) => [...FOLDERS.slice(0, -1), ...(db.docFolders || []).map((f) => f.name), 'Other']
+export const CATEGORIES = ['PAN', 'Identity proof', 'GST registration', 'Incorporation / deed', 'DSC certificate', 'Agreement', 'Engagement letter', 'Sales register', 'Purchase register', 'Bills', 'Salary register', 'Vendor payments', 'Challan', 'Filing acknowledgement', 'Tax papers', 'Notice / order', 'Bank statement', 'Financial statement', 'Schedules & confirmations', 'Board / AGM minutes', 'PF / ESI', 'Other']
+export const RESTRICTED_CATEGORIES = ['PAN', 'Identity proof']
+// folder and category for each type of document a client can be asked for
+export const TYPE_HOME = {
+  sales_register: ['GST', 'Sales register'], purchase_register: ['GST', 'Purchase register'], expense_bills: ['GST', 'Bills'],
+  salary_register: ['TDS', 'Salary register'], vendor_payments: ['TDS', 'Vendor payments'],
+  form16: ['Income tax', 'Tax papers'], ais_26as: ['Income tax', 'Tax papers'], bank_interest: ['Income tax', 'Tax papers'], capital_gains: ['Income tax', 'Tax papers'],
+  rent_receipts: ['Income tax', 'Tax papers'], donation_receipts: ['Income tax', 'Tax papers'],
+  board_resolution: ['Statutory & ROC', 'Board / AGM minutes'], agm_minutes: ['Statutory & ROC', 'Board / AGM minutes'], pf_ecr: ['Statutory & ROC', 'PF / ESI'],
+  bank_statement: ['Financials', 'Bank statement'], financials: ['Financials', 'Financial statement'], fixed_assets: ['Financials', 'Schedules & confirmations'],
+  stock_statement: ['Financials', 'Schedules & confirmations'], confirmations: ['Financials', 'Schedules & confirmations'], loan_statement: ['Financials', 'Schedules & confirmations'],
+  partner_pan: ['Client onboarding', 'PAN'], partner_aadhaar: ['Client onboarding', 'Identity proof'], partner_photo: ['Client onboarding', 'Identity proof'],
+  address_proof: ['Client onboarding', 'Identity proof'], office_proof: ['Client onboarding', 'Agreement'], owner_noc: ['Client onboarding', 'Agreement'], dsc_docs: ['Client onboarding', 'DSC certificate'],
+}
+export const homeFor = (docType) => { const [folder, category] = TYPE_HOME[docType] || ['Other', 'Other']; return { folder, category } }
+
+export const DOC_STATUS = {
+  verified: { label: 'Verified', tone: 'ok' }, pending: { label: 'Pending review', tone: 'violet' }, scanning: { label: 'Virus scan running', tone: 'warn' },
+  rejected: { label: 'Needs a new copy', tone: 'risk' }, blocked: { label: 'Blocked by virus scan', tone: 'bad' }, missing: { label: 'Requested', tone: 'warn' },
+}
+// Verification belongs to one version: a newer file has to be reviewed again.
+export function docStatus(doc, request) {
+  const v = doc.versions.at(-1)
+  if (v.scan === 'infected') return 'blocked'
+  if (v.scan === 'pending') return 'scanning'
+  if (doc.verified?.v === v.v) return 'verified'
+  return request?.status === 'rejected' ? 'rejected' : 'pending'
+}
 export const SENSITIVITY = { normal: 'Normal', confidential: 'Confidential', restricted: 'Restricted (ID / bank)' }
 
 export function checkUpload({ name = '', size = 0 }) {

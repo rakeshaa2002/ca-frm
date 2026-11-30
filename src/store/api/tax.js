@@ -3,6 +3,8 @@
 import { fail } from '../../domain/errors.js'
 import { requirePerm, requireEntity } from '../../domain/rbac.js'
 import * as IT from '../../domain/itax.js'
+import { CUSTOM, alreadyRecorded, formPeriods, fyOfKey, periodStart, taxForms } from '../../domain/taxrecords.js'
+import { containsPii } from '../../domain/chatbot.js'
 import { uid, hashStr } from '../../lib/rng.js'
 
 const ACK = /^\d{15}$/
@@ -71,6 +73,56 @@ export function taxApi(ctx) {
         r.refund = { status, amount: num(amount ?? r.refund?.amount), at: now() }
         if (status === 'issued') r.status = 'processed'
         return done(true, { target: { type: 'itr', id }, entityId: r.entityId, summary: `Refund for ${r.ay}: ${status} ₹${r.refund.amount.toLocaleString('en-IN')}` })
+      })
+    },
+    // ── Records of returns filed outside the app (a previous CA, or years before it). Work still to be filed stays in Compliance. ──
+    saveTaxRecord(actorId, id, { entityId, form, name = '', periodKey, gstin = null, dueDate = null, filedOn, ackNo, docId = null }) {
+      return tx(actorId, id ? 'taxrecord.update' : 'taxrecord.add', (d, u) => {
+        requirePerm(u, 'tasks.file', 'record filed returns')
+        d.taxRecords ||= []
+        const old = id ? d.taxRecords.find((x) => x.id === id) || fail('NOT_FOUND', 'Record not found') : null
+        const eid = old ? old.entityId : entityId
+        requireEntity(d, u, eid)
+        const e = ent(d, eid)
+        const f = taxForms(today()).find((x) => x.id === form) || fail('VALIDATION', 'Choose the return')
+        const custom = form === CUSTOM; const title = custom ? name.trim() : f.name
+        const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') && !Number.isNaN(Date.parse(v))
+        if (!title) fail('VALIDATION', 'Add the name of the return')
+        if (custom && containsPii(title)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in the name')
+        if (!/^(\d{4}-(0[1-9]|1[0-2])|FY\d{4}-\d{2}(-[QI][1-4])?)$/.test(periodKey || '')) fail('VALIDATION', 'Choose the period')
+        const period = formPeriods(form, fyOfKey(periodKey), e, today()).find((p) => p.key === periodKey) || fail('VALIDATION', 'Choose a period of this return that has started')
+        const reg = f.group === 'gst' ? gstin || (e.gstins.length === 1 ? e.gstins[0].gstin : null) : null
+        if (f.group === 'gst' && e.gstins.length > 1 && !reg) fail('VALIDATION', 'Choose the GSTIN')
+        if (reg && !e.gstins.some((g) => g.gstin === reg)) fail('VALIDATION', 'Choose a GSTIN that belongs to this client')
+        if (dueDate && !isDate(dueDate)) fail('VALIDATION', 'Check the due date')
+        if (!isDate(filedOn)) fail('VALIDATION', 'Add the date it was filed')
+        if (filedOn > today()) fail('VALIDATION', 'The filed date cannot be in the future')
+        if (filedOn < periodStart(periodKey)) fail('VALIDATION', 'The filed date is before the period starts')
+        const ack = String(ackNo || '').replace(/\s+/g, '').toUpperCase()
+        if (!/^[A-Z0-9/-]{5,30}$/.test(ack) || /^[A-Z]{5}\d{4}[A-Z]$/.test(ack)) fail('VALIDATION', 'Enter the acknowledgement number (letters and numbers only)')
+        if (form === 'itr' && !ACK.test(ack)) fail('VALIDATION', 'An income tax return acknowledgement number has 15 digits')
+        if (docId && !d.documents.some((x) => x.id === docId && x.entityId === eid)) fail('VALIDATION', 'Choose a file that belongs to this client')
+        const where = alreadyRecorded(d, eid, { form, periodKey, gstin: reg, name: title }, id)
+        if (where) fail('DUPLICATE', `${title} ${period.label} ${{ compliance: 'is already tracked in Compliance. Record its filing there', na: 'is marked not applicable in Compliance. Undo that first', itr: 'already has an ITR record', added: 'has already been added' }[where]}`)
+        if (d.taxRecords.some((x) => x.id !== id && x.entityId === eid && x.ackNo === ack) || d.obligations.some((o) => o.entityId === eid && o.filedRef === ack) || (d.itrRecords || []).some((r) => r.entityId === eid && r.ackNo === ack)) fail('DUPLICATE', 'This acknowledgement number is already used for another return of this client')
+        const values = { form, name: title, category: f.category, period: { key: period.key, label: period.label }, gstin: reg, dueDate: dueDate || null, filedOn, ackNo: ack, docId: docId || null }
+        const target = (rid) => ({ type: 'taxrecord', id: rid, label: `${title} ${period.label}` })
+        if (old) {
+          const before = structuredClone(Object.fromEntries(Object.keys(values).map((k) => [k, old[k]])))
+          Object.assign(old, values, { updatedBy: u.id, updatedAt: now() })
+          return done(id, { target: target(id), entityId: eid, before, after: values, summary: `Tax record updated for ${e.tradeName}: ${title} ${period.label}` })
+        }
+        const r = { id: uid('tr'), entityId: eid, ...values, createdBy: u.id, createdAt: now() }
+        d.taxRecords.unshift(r)
+        return done(r.id, { target: target(r.id), entityId: eid, after: values, summary: `Tax record added for ${e.tradeName}: ${title} ${period.label}, filed ${filedOn}` })
+      })
+    },
+    removeTaxRecord(actorId, id) {
+      return tx(actorId, 'taxrecord.remove', (d, u) => {
+        requirePerm(u, 'compliance.override', 'remove tax records')
+        const r = (d.taxRecords || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Record not found'); requireEntity(d, u, r.entityId)
+        d.taxRecords = d.taxRecords.filter((x) => x.id !== id)
+        return done(true, { target: { type: 'taxrecord', id, label: `${r.name} ${r.period.label}` }, entityId: r.entityId, before: { name: r.name, period: r.period.label, filedOn: r.filedOn, ackNo: r.ackNo }, summary: `Tax record removed: ${r.name} ${r.period.label}` })
       })
     },
     // ── Notices ──

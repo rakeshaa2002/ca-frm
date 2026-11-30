@@ -1,241 +1,267 @@
 import { useMemo, useState } from 'react'
 import { NavLink, useNavigate, useParams } from 'react-router-dom'
-import { LogIn, LogOut, Plus, Check, X, ChevronLeft, ChevronRight, Send, Trash2, UserMinus, KeyRound, ShieldCheck, CalendarDays, Clock } from 'lucide-react'
+import { Plus, Trash2, Wrench, Search, Pencil, RotateCcw, Laptop, Monitor, Smartphone, KeyRound, CreditCard, Package } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { PageHeader, Tile, Chip, Button, Modal, Field, Empty, Avatar, Toggle, Updated, Confirm } from '../../components/ui.jsx'
-import { Heatmap, Bar } from '../../components/viz.jsx'
-import { can, ROLES } from '../../domain/rbac.js'
-import { workload, nextWorkingDays, utilization, onLeave, remainingHours } from '../../domain/people.js'
-import { isOpen, TASK_STATUS } from '../../domain/tasks.js'
+import { PageHeader, Tile, Chip, Button, Field, Empty, Avatar, Confirm, Seg, Modal } from '../../components/ui.jsx'
+import MyDay from './MyDay.jsx'
+import Requests from './Requests.jsx'
+import { ApprovalChip } from '../../app/CheckInButton.jsx'
+import { WORK_MODES, placeLabel, hoursBetween, fmtDuration } from '../../domain/hrms.js'
+import { can } from '../../domain/rbac.js'
 import { userName } from '../../state/selectors.js'
-import { Payroll, Payslips, Performance, Training, QrPanel } from './Hr.jsx'
-import { fmtDate, fmtShort, fmtTime, fmtWeekday, addDays, weekday, diffDays, isSunday } from '../../lib/dates.js'
+import { Payroll, Payslips } from './Hr.jsx'
+import { fmtDmy, fmtShort, fmtTime, fmtWeekday, addDays, isSunday } from '../../lib/dates.js'
 
-const mondayOf = (d) => { let x = d; while (weekday(x) !== 1) x = addDays(x, -1); return x }
 const staffOf = (db) => db.users.filter((u) => !['client', 'support'].includes(u.role))
-const manages = (db, me, u) => me.role === 'partner' || me.role === 'hr' || u.managerId === me.id
 
-/* ---------- Team directory ---------- */
-function Team() {
-  const { db } = useDb(); const today = useToday(); const nav = useNavigate()
-  const from = addDays(today, -28)
-  const people = staffOf(db)
-  return (
-    <div className="grid g3">{people.map((u) => {
-      const ut = utilization(db, u.id, from, addDays(today, -1)); const leave = onLeave(db, u.id, today)
-      const att = db.attendance.find((a) => a.userId === u.id && a.date === today)
-      const open = db.tasks.filter((t) => t.assigneeId === u.id && isOpen(t)).length
-      return (
-        <Tile key={u.id} style={{ opacity: u.active === false ? 0.55 : 1 }}>
-          <div className="row top"><Avatar name={u.name} size={40} /><div className="grow"><b>{u.name}</b><div className="tiny muted">{u.title}</div><div className="tiny faint">{ROLES[u.role]?.label} · {u.team}{u.managerId ? ` · reports to ${userName(db, u.managerId)}` : ''}</div></div>
-            {u.active === false ? <Chip>Exited {u.exitedOn && fmtShort(u.exitedOn)}</Chip> : leave ? <Chip tone="info" dot>On leave</Chip> : att?.in ? <Chip tone={att.status === 'late' ? 'warn' : 'ok'} dot>In {fmtTime(att.in)}</Chip> : <Chip tone="neutral" dot>Not in yet</Chip>}</div>
-          <div className="row wrap gap-s mt-s">{(u.skills || []).map((s) => <span key={s} className="chip t-neutral">{s}</span>)}</div>
-          {u.billRate > 0 && <div className="mt-s"><div className="row sb tiny"><span className="muted">Billable utilisation (4 wks)</span><b>{Math.round(ut.util * 100)}%</b></div><Bar value={ut.util} max={1} tone={ut.util > 0.85 ? 'warn' : 'accent'} /></div>}
-          <div className="row tiny faint mt-s"><span>{open} open tasks</span><span>·</span><span>Leave left: {u.leaveBalance ? `${u.leaveBalance.casual} CL · ${u.leaveBalance.earned} EL · ${u.leaveBalance.sick} SL` : '—'}</span>{open > 0 && <a className="link" onClick={() => nav(`/work?owner=${u.id}`)}>View work</a>}</div>
-        </Tile>
-      )
-    })}</div>
-  )
+const ASSET_CATS = {
+  laptop: { label: 'Laptop', icon: Laptop },
+  monitor: { label: 'Monitor / Desktop', icon: Monitor },
+  mobile: { label: 'Mobile / Tablet', icon: Smartphone },
+  dsc_token: { label: 'DSC Token', icon: KeyRound },
+  access_card: { label: 'Access / ID Card', icon: CreditCard },
+  accessory: { label: 'Accessory', icon: Package },
+  other: { label: 'Other', icon: Package },
 }
+const ASSET_CONDS = { good: ['Good', 'ok'], fair: ['Fair', 'warn'], damaged: ['Damaged', 'bad'] }
+const ASSET_STATUS = { assigned: ['Assigned', 'accent'], available: ['Available', 'ok'], repair: ['In repair', 'warn'], retired: ['Retired', 'neutral'] }
 
 /* ---------- Attendance ---------- */
-function Correction({ onClose }) {
-  const api = useApi(); const run = useRun(); const today = useToday()
-  const [f, setF] = useState({ date: addDays(today, -1), field: 'out', time: '18:30', reason: '' })
-  return <Modal title="Request an attendance correction" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.reason.trim()} onClick={() => { if (run(() => api.people.requestCorrection(f), 'Sent to your manager for approval')) onClose() }}>Request</Button></>}>
-    <div className="form-grid"><Field label="Date"><input type="date" className="input" max={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
-      <Field label="Which punch"><select className="select" value={f.field} onChange={(e) => setF({ ...f, field: e.target.value })}><option value="in">Check-in</option><option value="out">Check-out</option></select></Field>
-      <Field label="Correct time"><input type="time" className="input" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></Field>
-      <Field label="Reason"><input className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. At client site, forgot to punch" /></Field></div>
-  </Modal>
-}
 function Attendance() {
-  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
-  const [corr, setCorr] = useState(false)
-  const mine = db.attendance.filter((a) => a.userId === user.id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 24)
-  const todayA = db.attendance.find((a) => a.userId === user.id && a.date === today)
+  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
+  const mine = db.attendance.filter((a) => a.userId === user.id).sort((a, b) => b.date.localeCompare(a.date))
+  const month = mine.filter((a) => a.date.slice(0, 7) === today.slice(0, 7))
+  const count = (fn) => month.filter(fn).length
   const approver = can(user, 'leave.approve')
   const team = staffOf(db).filter((u) => u.active !== false && (user.role === 'partner' || user.role === 'hr' || u.managerId === user.id))
-  const pending = db.attendanceCorrections.filter((c) => c.status === 'pending' && c.userId !== user.id && manages(db, user, db.users.find((u) => u.id === c.userId)))
   const days = []; for (let d = addDays(today, -13); d <= today; d = addDays(d, 1)) if (!isSunday(d)) days.push(d)
   const tone = { present: 'var(--ok)', late: 'var(--warn)', leave: 'var(--info)', absent: 'var(--bad)' }
   return (
     <div className="col gap-l">
-      <QrPanel />
-      <div className="grid g2">
-        <Tile title="Today">
-          <div className="row"><div className="grow"><div className="big-num">{todayA?.in ? fmtTime(todayA.in) : '—'}{todayA?.out ? ` → ${fmtTime(todayA.out)}` : ''}</div><div className="small muted">{todayA?.status === 'leave' ? 'On approved leave' : todayA?.in ? `Checked in (${todayA.status})${todayA.out ? ' · checked out' : ''}` : 'Not checked in yet'}</div></div>
-            {!todayA?.in && todayA?.status !== 'leave' && <Button variant="primary" icon={LogIn} onClick={() => run(() => api.people.checkIn(), (s) => `Checked in — ${s}`)}>Check in</Button>}
-            {todayA?.in && !todayA.out && <Button icon={LogOut} onClick={() => run(() => api.people.checkOut(), 'Checked out')}>Check out</Button>}</div>
-          <Button size="sm" className="mt" onClick={() => setCorr(true)}>Request correction</Button>
-        </Tile>
-        <Tile title="My corrections">{db.attendanceCorrections.filter((c) => c.userId === user.id).length ? db.attendanceCorrections.filter((c) => c.userId === user.id).map((c) => <div key={c.id} className="list-item small"><span className="grow">{fmtShort(c.date)} {c.field} → {c.requested} · {c.reason}</span><Chip tone={c.status === 'approved' ? 'ok' : c.status === 'rejected' ? 'bad' : 'warn'}>{c.status}</Chip></div>) : <Empty title="No corrections requested" />}</Tile>
-      </div>
-      {approver && pending.length > 0 && <Tile title={`Corrections to approve (${pending.length})`}>{pending.map((c) => <div key={c.id} className="list-item"><Avatar name={userName(db, c.userId)} size={24} /><span className="grow small"><b>{userName(db, c.userId)}</b> — {fmtDate(c.date)}: set {c.field === 'in' ? 'check-in' : 'check-out'} to <b>{c.requested}</b><div className="tiny muted">{c.reason}</div></span><Button size="sm" variant="primary" icon={Check} onClick={() => run(() => api.people.decideCorrection(c.id, true), 'Approved — attendance updated')}>Approve</Button><Button size="sm" icon={X} onClick={() => run(() => api.people.decideCorrection(c.id, false), 'Rejected')}>Reject</Button></div>)}</Tile>}
+      <div className="grid g4">{[['Days present', count((a) => a.in)], ['Worked from home', count((a) => a.in && a.mode === 'wfh')], ['At client place', count((a) => a.in && a.mode === 'client')], ['Late', count((a) => a.status === 'late')]].map(([l, v]) => <div key={l} className="tile" style={{ padding: 14 }}><div className="big-num">{v}</div><div className="tiny muted">{l} this month</div></div>)}</div>
+      <Tile title="My attendance" action={<Button size="sm" icon={Wrench} onClick={() => nav('/people/leave?new=fix')}>Fix attendance</Button>} pad={false}><div className="table-wrap"><table className="table dense"><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th>Where</th><th>Status</th></tr></thead><tbody>{mine.slice(0, 24).map((a) => <tr key={a.id}><td className="small nowrap">{fmtWeekday(a.date)} {fmtShort(a.date)}</td><td className="small">{a.in ? fmtTime(a.in) : '—'}</td><td className="small">{a.out ? fmtTime(a.out) : a.in && a.date !== today ? <span style={{ color: 'var(--warn)' }}>missing</span> : '—'}</td><td className="small">{a.in && a.out ? fmtDuration(hoursBetween(a.in, a.out)) : '—'}</td><td className="small">{a.in ? <span className="row wrap gap-s"><Chip tone={WORK_MODES[a.mode || 'office'].tone} title={a.source}>{placeLabel(db, a)}</Chip>{a.approval && a.approval !== 'approved' && <ApprovalChip status={a.approval} />}</span> : '—'}</td><td><Chip tone={a.status === 'present' ? 'ok' : a.status === 'late' ? 'warn' : a.status === 'leave' ? 'info' : 'bad'}>{a.status}</Chip></td></tr>)}</tbody></table></div></Tile>
       {approver && team.length > 0 && (
-        <Tile title="Team attendance — last 2 weeks" action={<span className="row tiny faint">{Object.entries(tone).map(([k, c]) => <span key={k} className="row" style={{ gap: 4 }}><i style={{ width: 9, height: 9, borderRadius: 3, background: c, display: 'inline-block' }} />{k}</span>)}</span>}>
+        <Tile title="Team attendance — last 2 weeks" action={<span className="row wrap tiny faint">{Object.entries(tone).map(([k, c]) => <span key={k} className="row" style={{ gap: 4 }}><i style={{ width: 9, height: 9, borderRadius: 3, background: c, display: 'inline-block' }} />{k}</span>)}<span>H home · C client place</span></span>}>
           <div className="x-scroll"><div className="heat" style={{ minWidth: 520, gridTemplateColumns: `150px repeat(${days.length}, minmax(22px, 1fr))` }}>
             <span />{days.map((d) => <span key={d} className="tiny faint center">{fmtWeekday(d)[0]}{Number(d.slice(8))}</span>)}
-            {team.map((u) => [<span key={u.id} className="small ellipsis">{u.name}</span>, ...days.map((d) => { const a = db.attendance.find((x) => x.userId === u.id && x.date === d); const c = a ? tone[a.status] : 'var(--sunken)'; return <span key={`${u.id}${d}`} className="cell" title={a ? `${a.status}${a.in ? ` · in ${fmtTime(a.in)}` : ''}${a.out ? ` · out ${fmtTime(a.out)}` : a.in ? ' · no check-out' : ''}` : 'no record'} style={{ background: `color-mix(in oklab, ${c} ${a ? 55 : 100}%, transparent)`, outline: a?.in && !a.out && d !== today ? '2px solid var(--warn)' : 'none' }} /> })])}
+            {team.map((u) => [<span key={u.id} className="small ellipsis">{u.name}</span>, ...days.map((d) => { const a = db.attendance.find((x) => x.userId === u.id && x.date === d); const c = a ? tone[a.status] : 'var(--sunken)'; return <span key={`${u.id}${d}`} className="cell" title={a ? `${a.status}${a.in ? ` · ${placeLabel(db, a)} · in ${fmtTime(a.in)}` : ''}${a.out ? ` · out ${fmtTime(a.out)}` : a.in ? ' · no check-out' : ''}` : 'no record'} style={{ background: `color-mix(in oklab, ${c} ${a ? 55 : 100}%, transparent)`, outline: a?.in && !a.out && d !== today ? '2px solid var(--warn)' : 'none' }}>{a?.in && a.mode && a.mode !== 'office' ? WORK_MODES[a.mode].letter : ''}</span> })])}
           </div></div>
         </Tile>
       )}
-      <Tile title="My attendance" pad={false}><table className="table dense"><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Status</th><th>Source</th></tr></thead><tbody>{mine.map((a) => <tr key={a.id}><td className="small">{fmtWeekday(a.date)} {fmtShort(a.date)}</td><td className="small">{a.in ? fmtTime(a.in) : '—'}</td><td className="small">{a.out ? fmtTime(a.out) : a.in && a.date !== today ? <span style={{ color: 'var(--warn)' }}>missing</span> : '—'}</td><td><Chip tone={a.status === 'present' ? 'ok' : a.status === 'late' ? 'warn' : a.status === 'leave' ? 'info' : 'bad'}>{a.status}</Chip></td><td className="tiny faint">{a.source}</td></tr>)}</tbody></table></Tile>
-      {corr && <Correction onClose={() => setCorr(false)} />}
     </div>
   )
 }
 
-/* ---------- Leave ---------- */
-function Leave() {
-  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
-  const [f, setF] = useState({ type: 'Casual leave', from: addDays(today, 7), to: addDays(today, 7), reason: '' })
-  const [rej, setRej] = useState(null)
-  const mine = db.leaves.filter((l) => l.userId === user.id)
-  const pending = db.leaves.filter((l) => l.status === 'pending' && l.userId !== user.id && can(user, 'leave.approve') && manages(db, user, db.users.find((u) => u.id === l.userId)))
-  const upcoming = db.leaves.filter((l) => l.status === 'approved' && l.to >= today).sort((a, b) => a.from.localeCompare(b.from))
-  const clash = (l) => { const u = db.users.find((x) => x.id === l.userId); return db.tasks.filter((t) => t.assigneeId === l.userId && isOpen(t) && t.dueDate >= l.from && t.dueDate <= addDays(l.to, 1)).map((t) => t.title).slice(0, 3).concat(u ? [] : []) }
+/* ---------- Pay ---------- */
+function Pay({ view }) {
+  const { user } = useSession(); const nav = useNavigate()
+  const runs = can(user, 'payroll.view') || user.role === 'partner'
   return (
     <div className="col gap-l">
-      {pending.length > 0 && <Tile title={`Leave requests to decide (${pending.length})`}>{pending.map((l) => { const c = clash(l); return (
-        <div key={l.id} className="list-item top"><Avatar name={userName(db, l.userId)} size={26} /><div className="grow small"><b>{userName(db, l.userId)}</b> — {l.type}, {fmtDate(l.from)} → {fmtDate(l.to)} ({l.days} d)<div className="tiny muted">{l.reason}</div>{c.length > 0 && <div className="tiny" style={{ color: 'var(--warn)' }}>Deadlines in this window: {c.join(' · ')} — reassign before approving</div>}</div>
-          <Button size="sm" variant="primary" icon={Check} onClick={() => run(() => api.people.decideLeave(l.id, true), 'Leave approved')}>Approve</Button><Button size="sm" icon={X} onClick={() => setRej(l)}>Reject</Button></div>) })}</Tile>}
-      <div className="grid g2">
-        <Tile title="Apply for leave">
-          <div className="row wrap gap-s mb">{user.leaveBalance && Object.entries(user.leaveBalance).map(([k, v]) => <Chip key={k} tone="accent">{v} {k}</Chip>)}</div>
-          <div className="form-grid"><Field label="Type"><select className="select" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>{['Casual leave', 'Earned leave', 'Sick leave', 'Exam leave (articles)', 'Work from home'].map((x) => <option key={x}>{x}</option>)}</select></Field>
-            <Field label="Reason"><input className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
-            <Field label="From"><input type="date" className="input" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value, to: e.target.value > f.to ? e.target.value : f.to })} /></Field>
-            <Field label="To"><input type="date" className="input" min={f.from} value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></Field></div>
-          <Button variant="primary" className="mt" icon={Send} onClick={() => run(() => api.people.requestLeave(f), 'Leave requested — your manager and HR are notified')}>Request {diffDays(f.to, f.from) + 1} day(s)</Button>
-        </Tile>
-        <Tile title="Who's away">{upcoming.length ? upcoming.map((l) => <div key={l.id} className="list-item small"><CalendarDays size={14} className="faint" /><span className="grow"><b>{userName(db, l.userId)}</b> · {l.type}</span><span className="tiny">{l.from <= today ? <Chip tone="info" dot>Away now</Chip> : `${fmtShort(l.from)} → ${fmtShort(l.to)}`}</span></div>) : <Empty title="Everyone is in" />}</Tile>
+      {runs && <div><Seg value={view} onChange={(v) => nav(`/people/${v}`)} options={[['payslips', 'My payslips'], ['payroll', 'Run payroll']]} /></div>}
+      {view === 'payroll' ? <Payroll /> : <Payslips />}
+    </div>
+  )
+}
+
+/* ---------- Assets ---------- */
+function AssetModal({ asset = null, onClose }) {
+  const { db } = useDb(); const today = useToday(); const api = useApi(); const run = useRun()
+  const isEdit = !!asset
+  const activeStaff = staffOf(db).filter((u) => u.active !== false)
+  const [f, setF] = useState(() => ({
+    tag: asset?.tag || '',
+    name: asset?.name || '',
+    category: asset?.category || 'laptop',
+    serialNo: asset?.serialNo || '',
+    assignedTo: asset?.assignedTo || '',
+    assignedOn: asset?.assignedOn || today,
+    condition: asset?.condition || 'good',
+    status: asset?.status || 'available',
+    notes: asset?.notes || '',
+  }))
+  const onOwnerChange = (uid) => {
+    setF((prev) => ({
+      ...prev,
+      assignedTo: uid,
+      status: uid ? (prev.status === 'available' ? 'assigned' : prev.status) : (prev.status === 'assigned' ? 'available' : prev.status),
+      assignedOn: uid ? (prev.assignedOn || today) : '',
+    }))
+  }
+  const onStatusChange = (st) => {
+    setF((prev) => ({
+      ...prev,
+      status: st,
+      ...(['available', 'retired'].includes(st) ? { assignedTo: '', assignedOn: '' } : st === 'assigned' && !prev.assignedTo ? { assignedTo: activeStaff[0]?.id || '', assignedOn: today } : {}),
+    }))
+  }
+  const save = () => {
+    const payload = {
+      tag: f.tag,
+      name: f.name,
+      category: f.category,
+      serialNo: f.serialNo,
+      assignedTo: f.assignedTo || null,
+      assignedOn: f.assignedTo ? (f.assignedOn || today) : '',
+      condition: f.condition,
+      status: f.status,
+      notes: f.notes,
+    }
+    if (isEdit) {
+      if (run(() => api.people.updateAsset(asset.id, payload), 'Asset updated')) onClose()
+    } else {
+      if (run(() => api.people.addAsset(payload), 'Asset added')) onClose()
+    }
+  }
+  return (
+    <Modal title={isEdit ? `Edit asset — ${asset.tag}` : 'Add staff asset'} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name.trim() || (f.status === 'assigned' && !f.assignedTo)} onClick={save}>{isEdit ? 'Save changes' : 'Add asset'}</Button></>}>
+      <div className="form-grid">
+        <Field label="Asset name" required><input className="input" placeholder="e.g. Lenovo ThinkPad E14" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Asset tag" hint="Auto if blank"><input className="input" placeholder="AST-009" value={f.tag} onChange={(e) => setF({ ...f, tag: e.target.value.toUpperCase() })} /></Field>
+        <Field label="Category"><select className="select" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{Object.entries(ASSET_CATS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
+        <Field label="Serial / ID no"><input className="input" placeholder="Serial number" value={f.serialNo} onChange={(e) => setF({ ...f, serialNo: e.target.value })} /></Field>
+        <Field label="Status"><select className="select" value={f.status} onChange={(e) => onStatusChange(e.target.value)}>{Object.entries(ASSET_STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+        <Field label="Condition"><select className="select" value={f.condition} onChange={(e) => setF({ ...f, condition: e.target.value })}>{Object.entries(ASSET_CONDS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+        <Field label="Assigned to"><select className="select" value={f.assignedTo} disabled={['available', 'retired'].includes(f.status)} onChange={(e) => onOwnerChange(e.target.value)}><option value="">Unassigned (in stock)</option>{activeStaff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+        <Field label="Issued on"><input type="date" className="input" value={f.assignedTo ? f.assignedOn : ''} disabled={!f.assignedTo} onChange={(e) => setF({ ...f, assignedOn: e.target.value })} /></Field>
+        <Field label="Notes" className="span2"><input className="input" placeholder="RAM, charger, warranty, office cupboard..." value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
       </div>
-      <Tile title="My leave" pad={false}>{mine.length ? <table className="table dense"><thead><tr><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Decided by</th></tr></thead><tbody>{mine.map((l) => <tr key={l.id}><td className="small">{l.type}</td><td className="small">{fmtShort(l.from)} → {fmtShort(l.to)}</td><td className="small">{l.days}</td><td><Chip tone={l.status === 'approved' ? 'ok' : l.status === 'rejected' ? 'bad' : 'warn'}>{l.status}</Chip></td><td className="small">{l.decidedBy ? userName(db, l.decidedBy) : '—'}{l.note ? ` · ${l.note}` : ''}</td></tr>)}</tbody></table> : <Empty title="No leave taken this year" />}</Tile>
-      {rej && <Confirm title={`Reject leave for ${userName(db, rej.userId)}?`} body="Add a short note — the employee sees it." input={{ label: 'Reason', placeholder: 'e.g. Year-end peak — please move to next month' }} confirmLabel="Reject" tone="danger" onClose={() => setRej(null)} onConfirm={(note) => { run(() => api.people.decideLeave(rej.id, false, note || ''), 'Leave rejected'); setRej(null) }} />}
-    </div>
+    </Modal>
   )
 }
 
-/* ---------- Timesheets ---------- */
-function Timesheets() {
-  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
-  const [week, setWeek] = useState(mondayOf(today))
-  const end = addDays(week, 6)
-  const entries = db.timesheets.filter((t) => t.userId === user.id && t.date >= week && t.date <= end).sort((a, b) => a.date.localeCompare(b.date))
-  const myEnts = useMemo(() => { const ids = new Set(db.tasks.filter((t) => t.assigneeId === user.id || Object.values(t.reviewers || {}).includes(user.id)).map((t) => t.entityId)); return db.entities.filter((e) => ids.has(e.id)) }, [db, user])
-  const [f, setF] = useState({ date: today, entityId: myEnts[0]?.id || '', taskId: '', hours: 1, billable: true, notes: '', outOfScope: false })
-  const tasks = db.tasks.filter((t) => t.entityId === f.entityId && isOpen(t))
-  const total = entries.reduce((s, e) => s + e.hours, 0); const bill = entries.filter((e) => e.billable).reduce((s, e) => s + e.hours, 0)
-  const drafts = entries.filter((e) => e.status === 'draft').length
-  const approverQueue = can(user, 'timesheet.approve') ? Object.values(db.timesheets.filter((t) => t.status === 'submitted' && t.userId !== user.id && manages(db, user, db.users.find((u) => u.id === t.userId))).reduce((m, t) => { const k = `${t.userId}|${mondayOf(t.date)}`; (m[k] ||= { userId: t.userId, from: mondayOf(t.date), list: [] }).list.push(t); return m }, {})) : []
-  const days = Array.from({ length: 7 }, (_, i) => addDays(week, i))
+function Assets() {
+  const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun()
+  const [q, setQ] = useState(''); const [cat, setCat] = useState(''); const [st, setSt] = useState(''); const [owner, setOwner] = useState('')
+  const [modal, setModal] = useState(null); const [del, setDel] = useState(null)
+  const canManage = api.people.canManageAssets(user)
+  const canViewAll = canManage || can(user, 'people.view')
+  const all = db.staffAssets || []
+  const scoped = useMemo(() => (canViewAll ? all : all.filter((a) => a.assignedTo === user.id)), [all, canViewAll, user.id])
+  const rows = scoped.filter((a) => {
+    if (cat && a.category !== cat) return false
+    if (st && a.status !== st) return false
+    if (owner && a.assignedTo !== owner) return false
+    if (!q) return true
+    const who = a.assignedTo ? userName(db, a.assignedTo) : ''
+    return `${a.tag} ${a.name} ${a.serialNo} ${a.notes} ${who}`.toLowerCase().includes(q.toLowerCase())
+  })
+  const activeStaff = staffOf(db).filter((u) => u.active !== false)
+  const counts = {
+    total: scoped.length,
+    assigned: scoped.filter((a) => a.status === 'assigned').length,
+    available: scoped.filter((a) => a.status === 'available').length,
+    repair: scoped.filter((a) => a.status === 'repair').length,
+  }
   return (
     <div className="col gap-l">
-      {approverQueue.length > 0 && <Tile title={`Timesheets to approve (${approverQueue.length})`}>{approverQueue.map((g) => { const h = g.list.reduce((s, x) => s + x.hours, 0), b = g.list.filter((x) => x.billable).reduce((s, x) => s + x.hours, 0), oos = g.list.filter((x) => x.outOfScope).length; return (
-        <div key={`${g.userId}${g.from}`} className="list-item"><Avatar name={userName(db, g.userId)} size={24} /><span className="grow small"><b>{userName(db, g.userId)}</b> · week of {fmtShort(g.from)} · {h.toFixed(1)} h ({Math.round((b / (h || 1)) * 100)}% billable){oos > 0 && <span style={{ color: 'var(--warn)' }}> · {oos} out-of-scope entries</span>}</span>
-          <Button size="sm" variant="primary" icon={Check} onClick={() => run(() => api.people.approveTime(g.userId, g.from, addDays(g.from, 6), true), (n) => `Approved ${n} entries`)}>Approve</Button><Button size="sm" onClick={() => run(() => api.people.approveTime(g.userId, g.from, addDays(g.from, 6), false), 'Returned to draft')}>Return</Button></div>) })}</Tile>}
-      <Tile title="Log time" action={<span className="tiny faint">Time on work outside the engagement scope feeds Billing → Leakage</span>}>
-        <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-          <Field label="Date"><input type="date" className="input" max={today} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
-          <Field label="Client"><select className="select" value={f.entityId} onChange={(e) => setF({ ...f, entityId: e.target.value, taskId: '', billable: !!e.target.value })}><option value="">Internal (non-billable)</option>{(myEnts.length ? myEnts : db.entities).map((e) => <option key={e.id} value={e.id}>{e.tradeName}</option>)}</select></Field>
-          <Field label="Task"><select className="select" value={f.taskId} onChange={(e) => setF({ ...f, taskId: e.target.value })} disabled={!f.entityId}><option value="">—</option>{tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select></Field>
-          <Field label="Hours"><input type="number" step="0.25" min="0.25" max="16" className="input" value={f.hours} onChange={(e) => setF({ ...f, hours: e.target.value })} /></Field>
-          <Field label="Notes"><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+      {canViewAll ? (
+        <div className="grid g4">
+          {[['Total assets', counts.total], ['Assigned to staff', counts.assigned], ['Available in stock', counts.available], ['In repair', counts.repair]].map(([l, v]) => (
+            <div key={l} className="tile" style={{ padding: 14 }}><div className="big-num">{v}</div><div className="tiny muted">{l}</div></div>
+          ))}
         </div>
-        <div className="row mt"><label className="row small"><Toggle on={f.billable} onChange={(v) => setF({ ...f, billable: v })} label="Billable" disabled={!f.entityId} /> Billable</label><label className="row small"><Toggle on={f.outOfScope} onChange={(v) => setF({ ...f, outOfScope: v })} label="Out of scope" disabled={!f.entityId} /> Outside engagement scope</label><span className="grow" /><Button variant="primary" icon={Plus} onClick={() => run(() => api.people.logTime({ ...f, entityId: f.entityId || null, taskId: f.taskId || null, billable: !!f.entityId && f.billable }), 'Time logged')}>Add entry</Button></div>
+      ) : null}
+      <div className="row wrap">
+        <div className="search-pill" style={{ maxWidth: 320 }}><Search size={15} /><input style={{ border: 0, outline: 0, background: 'transparent', flex: 1 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tag, device, serial..." /></div>
+        <select className="select" style={{ width: 'auto' }} value={cat} onChange={(e) => setCat(e.target.value)}><option value="">All categories</option>{Object.entries(ASSET_CATS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+        {canViewAll && <select className="select" style={{ width: 'auto' }} value={st} onChange={(e) => setSt(e.target.value)}><option value="">All statuses</option>{Object.entries(ASSET_STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>}
+        {canViewAll && <select className="select" style={{ width: 'auto' }} value={owner} onChange={(e) => setOwner(e.target.value)}><option value="">Everyone</option>{activeStaff.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>}
+        <span className="grow" />
+        {canManage && <Button size="sm" variant="primary" icon={Plus} onClick={() => setModal({ mode: 'add' })}>Add asset</Button>}
+      </div>
+      <Tile title={canViewAll ? `Firm assets (${rows.length})` : `My assigned assets (${rows.length})`} pad={false}>
+        {!rows.length ? (
+          <Empty icon={Laptop} title={canViewAll ? 'No matching assets' : 'No assets assigned to you'}>
+            {canManage ? 'Add laptops, DSC tokens, access cards or monitors and assign them to staff.' : 'Assets issued to you by HR or Admin appear here.'}
+          </Empty>
+        ) : (
+          <div className="table-wrap">
+            <table className="table dense">
+              <thead>
+                <tr>
+                  <th>Tag</th>
+                  <th>Asset</th>
+                  <th>Category</th>
+                  <th>Assigned to</th>
+                  <th>Issued on</th>
+                  <th>Condition</th>
+                  <th>Status</th>
+                  {canManage && <th />}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((a) => {
+                  const catInfo = ASSET_CATS[a.category] || ASSET_CATS.other
+                  const CatIcon = catInfo.icon
+                  const [condL, condT] = ASSET_CONDS[a.condition] || ASSET_CONDS.good
+                  const [statL, statT] = ASSET_STATUS[a.status] || ASSET_STATUS.available
+                  return (
+                    <tr key={a.id}>
+                      <td className="mono tiny bold nowrap">{a.tag}</td>
+                      <td className="small">
+                        <b>{a.name}</b>
+                        {(a.serialNo || a.notes) && <div className="tiny faint">{[a.serialNo && `S/N ${a.serialNo}`, a.notes].filter(Boolean).join(' · ')}</div>}
+                      </td>
+                      <td className="small nowrap"><span className="row gap-s"><CatIcon size={14} className="faint" />{catInfo.label}</span></td>
+                      <td className="small nowrap">
+                        {a.assignedTo ? (
+                          <span className="row gap-s"><Avatar name={userName(db, a.assignedTo)} size={22} /><span>{userName(db, a.assignedTo)}</span></span>
+                        ) : <span className="faint">In stock</span>}
+                      </td>
+                      <td className="small nowrap">{a.assignedOn ? fmtDmy(a.assignedOn) : '—'}</td>
+                      <td><Chip tone={condT}>{condL}</Chip></td>
+                      <td><Chip tone={statT} dot>{statL}</Chip></td>
+                      {canManage && (
+                        <td className="nowrap">
+                          <div className="row gap-s">
+                            {a.assignedTo && (
+                              <button type="button" className="icon-btn sm" title="Return to stock" onClick={() => run(() => api.people.updateAsset(a.id, { assignedTo: null, status: 'available' }), `${a.tag} returned to stock`)}>
+                                <RotateCcw size={13} />
+                              </button>
+                            )}
+                            <button type="button" className="icon-btn sm" title="Edit asset" onClick={() => setModal({ mode: 'edit', asset: a })}><Pencil size={13} /></button>
+                            <button type="button" className="icon-btn sm" title="Delete asset" onClick={() => setDel(a)}><Trash2 size={13} /></button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Tile>
-      <Tile title={<span className="row"><Button size="xs" icon={ChevronLeft} onClick={() => setWeek(addDays(week, -7))} />Week of {fmtDate(week)}<Button size="xs" icon={ChevronRight} disabled={week >= mondayOf(today)} onClick={() => setWeek(addDays(week, 7))} /></span>} action={<div className="row"><span className="small"><b>{total.toFixed(2)} h</b> · {bill.toFixed(2)} billable</span>{drafts > 0 && <Button size="sm" variant="primary" icon={Send} onClick={() => run(() => api.people.submitWeek(week, end), (n) => `Submitted ${n} entries for approval`)}>Submit week</Button>}</div>} pad={false}>
-        <div className="row" style={{ padding: '10px 14px', gap: 6 }}>{days.map((d) => { const h = entries.filter((e) => e.date === d).reduce((s, e) => s + e.hours, 0); return <div key={d} className="col grow center" style={{ gap: 2 }}><span className="tiny faint">{fmtWeekday(d)}</span><div style={{ height: 40, width: '100%', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}><div style={{ width: 22, height: Math.min(40, h * 4.5), background: 'var(--accent)', borderRadius: 5, opacity: d === today ? 1 : 0.6 }} /></div><span className="tiny">{h ? h.toFixed(1) : '·'}</span></div> })}</div>
-        {!entries.length ? <Empty icon={Clock} title="No time logged this week" /> : <div className="table-wrap"><table className="table dense"><thead><tr><th>Day</th><th>Client / task</th><th className="amt">Hours</th><th>Type</th><th>Status</th><th /></tr></thead><tbody>{entries.map((e) => <tr key={e.id}><td className="small nowrap">{fmtWeekday(e.date)} {fmtShort(e.date)}</td><td className="small">{e.entityId ? db.entities.find((x) => x.id === e.entityId)?.tradeName : e.portfolio ? 'Portfolio clients (summarised)' : 'Internal'}{e.taskId && <div className="tiny faint">{db.tasks.find((t) => t.id === e.taskId)?.title}</div>}{e.notes && <div className="tiny muted">{e.notes}</div>}</td><td className="amt">{e.hours.toFixed(2)}</td><td>{e.outOfScope ? <Chip tone="warn">Out of scope</Chip> : e.billable ? <Chip tone="ok">Billable</Chip> : <Chip>Non-billable</Chip>}</td><td><Chip tone={e.status === 'approved' ? 'ok' : e.status === 'submitted' ? 'info' : 'neutral'}>{e.status}</Chip></td><td>{e.status === 'draft' && <button className="icon-btn sm" title="Delete" onClick={() => run(() => api.people.deleteTime(e.id), 'Deleted')}><Trash2 size={13} /></button>}</td></tr>)}</tbody></table></div>}
-      </Tile>
+      {modal && <AssetModal asset={modal.asset || null} onClose={() => setModal(null)} />}
+      {del && <Confirm title={`Remove ${del.tag}?`} body={`Remove ${del.name} from staff asset records? This action is audited.`} confirmLabel="Remove" tone="danger" onClose={() => setDel(null)} onConfirm={() => { run(() => api.people.removeAsset(del.id), `${del.tag} removed`); setDel(null) }} />}
     </div>
   )
 }
 
-/* ---------- Workload heatmap ---------- */
-function Workload() {
-  const { db } = useDb(); const today = useToday(); const nav = useNavigate()
-  const days = nextWorkingDays(db, today, 12)
-  const team = staffOf(db).filter((u) => u.active !== false && u.billRate > 0)
-  const grid = useMemo(() => workload(db, team.map((u) => u.id), days, today), [db, today])
-  const [sel, setSel] = useState(null)
-  return (
-    <div className="col gap-l">
-      <Tile title="Capacity heatmap — next 12 working days" action={<Updated extra="hours booked / capacity" />}>
-        <div className="x-scroll"><div style={{ minWidth: 560 }}><Heatmap rows={team.map((u) => ({ key: u.id, label: u.name, title: u.title }))} cols={days.map((d) => ({ key: d, label: `${fmtWeekday(d)[0]}${Number(d.slice(8))}`, title: fmtDate(d) }))}
-          cell={(r, c) => { const v = grid[r.key][c.key]; return { util: v.util, capacity: v.capacity, text: v.capacity ? Math.round(v.hours) || '' : v.leave ? 'L' : '', title: v.leave ? 'On leave' : v.holiday ? 'Holiday' : `${v.hours.toFixed(1)} h of ${v.capacity} h · ${v.tasks.length} task(s)` } }}
-          labelWidth={150} onCell={(r, c) => setSel({ userId: r.key, day: c.key })} /></div></div>
-        <div className="row tiny faint mt"><span>Green → amber → red as booking passes 85% and 105%. Hatched = leave/holiday. Click a cell to see what fills it; rebalance from Home → Manager desk (drag & drop).</span></div>
-      </Tile>
-      {sel && <Tile title={`${userName(db, sel.userId)} — ${fmtDate(sel.day)}`} action={<Button size="xs" onClick={() => setSel(null)}>Close</Button>}>{grid[sel.userId][sel.day].tasks.length ? [...new Set(grid[sel.userId][sel.day].tasks)].map((id) => { const t = db.tasks.find((x) => x.id === id); return <div key={id} className="list-item click" onClick={() => nav(`/work/task/${id}`)}><span className="grow small"><b>{t.title}</b> · {db.entities.find((e) => e.id === t.entityId)?.tradeName}</span><Chip tone={TASK_STATUS[t.status]?.tone}>{TASK_STATUS[t.status]?.label}</Chip><span className="tiny faint">{remainingHours(t)} h left · due {fmtShort(t.dueDate)}</span></div> }) : <Empty title="Nothing booked" />}</Tile>}
-    </div>
-  )
-}
-
-/* ---------- Handover (staff exit) ---------- */
-function Handover() {
-  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
-  const leavers = staffOf(db).filter((u) => u.active !== false && u.id !== user.id && u.role !== 'partner')
-  const [who, setWho] = useState(''); const [exitDate, setExit] = useState(today); const [def, setDef] = useState(''); const [assign, setAssign] = useState({}); const [notes, setNotes] = useState(''); const [confirm, setConfirm] = useState(false)
-  const leaver = db.users.find((u) => u.id === who)
-  const open = db.tasks.filter((t) => t.assigneeId === who && isOpen(t))
-  const others = staffOf(db).filter((u) => u.active !== false && u.id !== who && u.billRate > 0)
-  const load = useMemo(() => Object.fromEntries(others.map((u) => [u.id, db.tasks.filter((t) => t.assigneeId === u.id && isOpen(t)).reduce((s, t) => s + remainingHours(t), 0)])), [db, who])
-  const suggest = (t) => [...others].filter((u) => !t.category || u.skills?.includes(t.category)).sort((a, b) => load[a.id] - load[b.id])[0]?.id || ''
-  const leads = db.leads.filter((l) => l.ownerId === who && !['won', 'lost'].includes(l.stage)).length
-  const reqs = db.docRequests.filter((r) => r.requestedBy === who && ['requested', 'uploaded', 'rejected'].includes(r.status)).length
-  const vault = db.entities.filter((e) => open.some((t) => t.entityId === e.id)).reduce((s, e) => s + (e.vault || []).length, 0)
-  const ready = who && open.every((t) => assign[t.id] || def)
-  return (
-    <div className="col gap-l">
-      {can(user, 'handover.manage') && (
-        <Tile title="Start an exit handover">
-          <div className="form-grid"><Field label="Leaving employee"><select className="select" value={who} onChange={(e) => { setWho(e.target.value); setAssign({}); setDef('') }}><option value="">Choose…</option>{leavers.map((u) => <option key={u.id} value={u.id}>{u.name} — {u.title}</option>)}</select></Field><Field label="Last working day"><input type="date" className="input" value={exitDate} onChange={(e) => setExit(e.target.value)} /></Field></div>
-          {leaver && (<>
-            <div className="grid g4 mt">{[['Open tasks', open.length], ['Open leads', leads], ['Document requests', reqs], ['Shared credentials to rotate', vault]].map(([k, v]) => <div key={k} className="tile" style={{ padding: 10 }}><div className="big-num">{v}</div><div className="tiny muted">{k}</div></div>)}</div>
-            <div className="row mt"><Field label="Default new owner (leads, reviews, anything not set below)" className="grow"><select className="select" value={def} onChange={(e) => setDef(e.target.value)}><option value="">—</option>{others.map((u) => <option key={u.id} value={u.id}>{u.name} ({Math.round(load[u.id])} h open)</option>)}</select></Field><Button size="sm" onClick={() => setAssign(Object.fromEntries(open.map((t) => [t.id, suggest(t)])))}>Suggest by skill & load</Button></div>
-            {open.length > 0 && <div className="table-wrap mt"><table className="table dense"><thead><tr><th>Task</th><th>Due</th><th>Status</th><th>New owner</th></tr></thead><tbody>{open.map((t) => <tr key={t.id}><td className="small"><b>{t.title}</b><div className="tiny faint">{db.entities.find((e) => e.id === t.entityId)?.tradeName}</div></td><td className="small">{fmtShort(t.dueDate)}</td><td><Chip tone={TASK_STATUS[t.status]?.tone}>{TASK_STATUS[t.status]?.label}</Chip></td><td><select className="select" value={assign[t.id] || ''} onChange={(e) => setAssign({ ...assign, [t.id]: e.target.value })}><option value="">{def ? `Default (${userName(db, def)})` : 'Choose…'}</option>{others.map((u) => <option key={u.id} value={u.id}>{u.name}{t.category && !u.skills?.includes(t.category) ? ' (no skill)' : ''}</option>)}</select></td></tr>)}</tbody></table></div>}
-            <Field label="Handover notes" className="mt"><textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Client context, passwords to change, pending calls…" /></Field>
-            <div className="row mt"><span className="small muted grow">On confirm: tasks move with history, the account is deactivated immediately (no data is deleted), and shared portal credentials for affected clients are flagged for rotation.</span><Button variant="danger" icon={UserMinus} disabled={!ready} onClick={() => setConfirm(true)}>Run handover</Button></div>
-          </>)}
-        </Tile>
-      )}
-      <Tile title="Handover records">{db.handovers.length ? db.handovers.map((h) => (
-        <div key={h.id} className="list-item top"><UserMinus size={16} className="faint" /><div className="grow small"><b>{userName(db, h.userId)}</b> — exit {fmtDate(h.exitDate)} · {h.moved.length} task(s) moved · {h.credentialsToRotate} credential(s) to rotate · by {userName(db, h.by)}
-          {h.notes && <div className="tiny muted">{h.notes}</div>}
-          <div className="row wrap gap-s mt-s">{Object.entries(h.checklist).map(([k, v]) => <label key={k} className="row tiny" style={{ gap: 4 }}><input type="checkbox" checked={v} disabled={h.status === 'completed' || !can(user, 'handover.manage')} onChange={(e) => run(() => api.people.updateHandoverChecklist(h.id, k, e.target.checked))} />{{ accessRevoked: 'Access revoked', tasksTransferred: 'Tasks transferred', devicesCollected: 'Laptop & DSC tokens collected', documentsVerified: 'Physical files verified' }[k] || k}</label>)}</div></div>
-          {h.status === 'completed' ? <Chip tone="ok" dot>Signed off by {userName(db, h.signoff.by)}</Chip> : can(user, 'handover.manage') && <Button size="sm" icon={ShieldCheck} onClick={() => run(() => api.people.signoffHandover(h.id), 'Handover signed off')}>Sign off</Button>}
-        </div>)) : <Empty icon={KeyRound} title="No exits yet">Run a handover above; it is fully audited and needs a second person to sign off.</Empty>}</Tile>
-      {confirm && <Confirm title={`Hand over and deactivate ${leaver?.name}?`} body={`${open.length} task(s) will be reassigned and ${leaver?.name} loses access immediately. History is kept.`} confirmLabel="Run handover" tone="danger" onClose={() => setConfirm(false)} onConfirm={() => { const r = run(() => api.people.handover(who, { assignments: Object.fromEntries(Object.entries(assign).filter(([, v]) => v)), defaultTo: def || null, notes, exitDate }), 'Handover done — access revoked, work transferred'); setConfirm(false); if (r) { setWho(''); setAssign({}); setNotes('') } }} />}
-    </div>
-  )
-}
-
-const TABS = [
-  ['', 'Team', (u) => can(u, 'people.view')],
+// [route, label, who can open it]
+const MAIN = [
+  ['', 'My day', () => true],
   ['attendance', 'Attendance', () => true],
-  ['leave', 'Leave', () => true],
-  ['timesheets', 'Timesheets', (u) => can(u, 'timesheet.self')],
-  ['workload', 'Workload', (u) => can(u, 'people.view') || can(u, 'tasks.view_team')],
-  ['handover', 'Exit handover', (u) => can(u, 'handover.manage')],
-  ['payroll', 'Payroll', (u) => can(u, 'payroll.view') || u.role === 'partner'],
-  ['payslips', 'My payslips', (u) => can(u, 'payslip.self')],
-  ['performance', 'Performance', (u) => can(u, 'appraisal.self')],
-  ['training', 'Training', (u) => can(u, 'knowledge.view')],
+  ['leave', 'Leave & requests', () => true],
+  ['payslips', 'Pay', (u) => can(u, 'payslip.self')],
+  ['assets', 'Assets', () => true],
 ]
+const VIEWS = { '': MyDay, attendance: Attendance, leave: Requests, payslips: () => <Pay view="payslips" />, payroll: () => <Pay view="payroll" />, assets: Assets }
 
 export default function People() {
   const { user } = useSession()
   const tab = (useParams()['*'] || '').split('/')[0]
-  const tabs = TABS.filter(([, , ok]) => ok(user))
-  const active = tab === '' && !can(user, 'people.view') ? 'attendance' : tab
-  const View = { '': Team, attendance: Attendance, leave: Leave, timesheets: Timesheets, workload: Workload, handover: Handover, payroll: Payroll, payslips: Payslips, performance: Performance, training: Training }[active]
-  const allowed = tabs.some(([k]) => k === active)
+  const main = MAIN.filter(([, , ok]) => ok(user))
+  const current = tab === 'payroll' ? 'payslips' : tab
+  const allowed = tab === 'payroll' ? can(user, 'payroll.view') || user.role === 'partner' : main.some(([k]) => k === tab)
+  const View = VIEWS[tab]
   return (
     <>
-      <PageHeader title="People" subtitle="Attendance, leave, timesheets, team capacity and audited exit handovers." />
-      <div className="tabs mb">{tabs.map(([k, label]) => <NavLink key={k} to={k ? `/people/${k}` : '/people'} end className={() => `tab ${active === k ? 'active' : ''}`}>{label}</NavLink>)}</div>
+      <PageHeader title="HRMS" subtitle="Check in, attendance, leave, work from home and client visits, pay and assets." />
+      <div className="tabs mb">
+        {main.map(([k, label]) => <NavLink key={k} to={k ? `/people/${k}` : '/people'} end className={() => `tab ${current === k ? 'active' : ''}`}>{label}</NavLink>)}
+      </div>
       {allowed && View ? <View /> : <Empty title="Not available for your role" />}
     </>
   )

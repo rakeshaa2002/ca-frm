@@ -5,7 +5,7 @@ import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.j
 import { Tile, Chip, Button, DueChip, Check2, Field, Modal, Avatar, Seg, Empty } from '../../components/ui.jsx'
 import { Stepper, Sparkline, Ring } from '../../components/viz.jsx'
 import { TaskStatus, useTaskAction, AnomalyList } from '../../components/work.jsx'
-import { availableActions, TASK_STATUS, progressOf } from '../../domain/tasks.js'
+import { availableActions, canApproveTask, TASK_STATUS, progressOf } from '../../domain/tasks.js'
 import { LEVELS, can, canSeeEntity } from '../../domain/rbac.js'
 import { REQ_STATUS, nextNudge } from '../../domain/documents.js'
 import { gstSummary, monthlySeries, fyFor } from '../../domain/ledger.js'
@@ -120,7 +120,7 @@ function Summary({ task, entity }) {
   if (!data) return (
     <Tile title={<span className="row gap-s"><Sparkles size={15} />Client snapshot</span>}>
       <div className="small muted mb-s">Books for {entity.tradeName} are maintained outside this system.</div>
-      {db.obligations.filter((o) => o.entityId === entity.id && o.status !== 'filed' && o.dueDate >= today).slice(0, 5).map((o) => <div key={o.id} className="row sb small"><span>{o.name} · {o.period.label}</span><span className="faint">{fmtShort(o.dueDate)}</span></div>)}
+      {db.obligations.filter((o) => o.entityId === entity.id && !['filed', 'na'].includes(o.status) && o.dueDate >= today).slice(0, 5).map((o) => <div key={o.id} className="row sb small"><span>{o.name} · {o.period.label}</span><span className="faint">{fmtShort(o.dueDate)}</span></div>)}
     </Tile>
   )
   const g = data.gst; const s = data.r2b.summary
@@ -158,7 +158,13 @@ export default function FocusMode() {
   if (!canSeeEntity(db, user, task.entityId)) return <Empty title="You don’t have access to this client" />
   const tpl = TEMPLATES[task.templateId]
   const docs = db.docRequests.filter((r) => task.docRequestIds?.includes(r.id))
-  const actions = availableActions(task, user, { docRequests: docs })
+  const actions = [...availableActions(task, user, { docRequests: docs })]
+  if (can(user, 'tasks.approve') && canApproveTask(task, user).ok && (task.status !== 'ready_for_review' || (task.chain?.length || 0) > 1)) {
+    actions.push({ key: 'approve_all', label: task.status === 'ready_for_review' ? 'Final approve' : 'Approve task', primary: task.status === 'ready_for_review' })
+  }
+  if (task.status === 'approved' && task.clientApproval === 'pending' && can(user, 'tasks.file')) {
+    actions.unshift({ key: 'client_approval', label: 'Record client approval', primary: true, needsClientApproval: true })
+  }
   const steps = ['Prepare', ...task.chain.map((l) => LEVELS[l].label.replace(' review', '').replace(' approval', '')), task.statutory ? 'Filed' : 'Done']
   const cur = ['filed', 'completed', 'archived'].includes(task.status) ? steps.length - 1 : task.status === 'approved' ? steps.length - 1 : task.status === 'ready_for_review' ? task.level + 1 : 0
   const done = task.checklist.filter((c) => c.done).length

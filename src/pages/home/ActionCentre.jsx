@@ -1,42 +1,68 @@
-// Partner Action Centre (signature feature) and the Admin Manager home.
+// Partner Action Centre list (shown inside the Dashboard) and the Admin Manager home.
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Zap, ArrowRight, Building2, MessageSquare, FileWarning, ShieldCheck, BookOpen, FileSignature } from 'lucide-react'
+import { ArrowRight, Building2, MessageSquare, FileWarning, ShieldCheck, ShieldAlert, ClipboardCheck, Banknote, FileSignature, Receipt, Trash2, Calculator, Stamp, BookOpen } from 'lucide-react'
 import { useDb, useSession, useToday } from '../../store/hooks.js'
 import { PageHeader, Tile, Chip, Button, Empty, Updated, Seg } from '../../components/ui.jsx'
-import { Ring } from '../../components/viz.jsx'
-import { partnerActions, clientHealth, HEALTH_BAND, letterRenewals } from '../../domain/practice.js'
+import { partnerActions } from '../../domain/practice.js'
+import { agreementActions } from '../../domain/agreements.js'
 import { visibleEntityIds } from '../../domain/rbac.js'
-import { userName } from '../../state/selectors.js'
+import { userName, isFormer, queryRows } from '../../state/selectors.js'
 import { firstName } from '../../lib/format.js'
 
-const KIND_TONE = { Review: 'violet', Voucher: 'info', Approval: 'accent', Security: 'bad', Audit: 'violet', Billing: 'info', Data: 'bad', Payroll: 'warn', Renewal: 'neutral', Risk: 'bad' }
+// what each kind of item is, in plain words, and the verb on its button
+export const ACTION_KIND = {
+  Security: { icon: ShieldAlert, tone: 'bad', verb: 'Decide', plain: 'Access request' },
+  Risk: { icon: ShieldAlert, tone: 'bad', verb: 'View client', plain: 'Client at risk' },
+  Payroll: { icon: Banknote, tone: 'warn', verb: 'Approve payroll', plain: 'Payroll' },
+  Audit: { icon: Stamp, tone: 'violet', verb: 'Sign off', plain: 'Audit sign-off' },
+  Review: { icon: ClipboardCheck, tone: 'violet', verb: 'Review', plain: 'Work review' },
+  Voucher: { icon: Calculator, tone: 'info', verb: 'Check', plain: 'Voucher check' },
+  Approval: { icon: ClipboardCheck, tone: 'accent', verb: 'Approve', plain: 'Approval' },
+  Billing: { icon: Receipt, tone: 'info', verb: 'Approve bill', plain: 'Invoice draft' },
+  Data: { icon: Trash2, tone: 'bad', verb: 'Decide', plain: 'Data deletion' },
+  Renewal: { icon: FileSignature, tone: 'neutral', verb: 'Open', plain: 'Renewal' },
+  Notice: { icon: FileWarning, tone: 'bad', verb: 'Open notice', plain: 'Tax notice' },
+  Query: { icon: MessageSquare, tone: 'warn', verb: 'Reply', plain: 'Client query' },
+}
+const FOLLOW_UP = ['Renewal', 'Risk', 'Notice', 'Query']
+export const GROUPS = [
+  ['urgent', 'Urgent today', (a) => a.urgency >= 3],
+  ['approve', 'Waiting for your approval', (a) => a.urgency < 3 && !FOLLOW_UP.includes(a.kind)],
+  ['follow', 'Follow up', (a) => a.urgency < 3 && FOLLOW_UP.includes(a.kind)],
+]
+export function useActions() {
+  const { db } = useDb(); const { user } = useSession(); const today = useToday()
+  return useMemo(() => partnerActions(db, user, today), [db, user, today])
+}
 
-export function ActionList({ max = 50, compact = false }) {
-  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
-  const items = useMemo(() => partnerActions(db, user, today), [db, user, today])
-  const [kind, setKind] = useState('all')
-  const kinds = [...new Set(items.map((i) => i.kind))]
-  const shown = items.filter((i) => kind === 'all' || i.kind === kind).slice(0, max)
+export function ActionRow({ a }) {
+  const nav = useNavigate(); const k = ACTION_KIND[a.kind] || ACTION_KIND.Approval; const I = k.icon
   return (
-    <>
-      {!compact && <div className="row wrap mb"><Seg value={kind} onChange={setKind} options={[['all', `All (${items.length})`], ...kinds.map((k) => [k, `${k} (${items.filter((i) => i.kind === k).length})`])]} /><span className="grow" /><Updated /></div>}
-      {!shown.length ? <Empty icon={ShieldCheck} title="Nothing needs you right now" /> : shown.map((a, i) => <div key={i} className="list-item click" onClick={() => nav(a.link)}><Chip tone={KIND_TONE[a.kind] || 'neutral'}>{a.kind}</Chip><span className="grow small"><b>{a.title}</b><div className="tiny faint ellipsis">{a.detail}</div></span>{a.urgency >= 3 && <Chip tone="bad" dot pulse>urgent</Chip>}<ArrowRight size={14} className="faint" /></div>)}
-    </>
+    <div className="act-row click" onClick={() => nav(a.link)}>
+      <span className={`act-ic t-${k.tone}`}><I size={16} /></span>
+      <span className="grow" style={{ minWidth: 0 }}><b className="small ellipsis" style={{ display: 'block' }}>{a.title}</b><span className="tiny muted ellipsis" style={{ display: 'block' }}>{k.plain}{a.detail ? ` · ${a.detail}` : ''}</span></span>
+      <Button size="xs" variant={a.urgency >= 3 ? 'primary' : ''} onClick={(e) => { e.stopPropagation(); nav(a.link) }}>{k.verb}<ArrowRight size={12} /></Button>
+    </div>
   )
 }
 
-export default function ActionCentre() {
-  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
-  const ids = visibleEntityIds(db, user)
-  const health = useMemo(() => db.entities.filter((e) => ids.has(e.id)).map((e) => ({ e, h: clientHealth(db, e.id, today) })).sort((a, b) => a.h.score - b.h.score), [db, today])
+export function ActionList({ max = 50, grouped = false }) {
+  const items = useActions()
+  const [kind, setKind] = useState('all')
+  if (!items.length) return <Empty icon={ShieldCheck} title="You’re all caught up">Nothing is waiting on you right now.</Empty>
+  if (!grouped) return <div className="col" style={{ gap: 2 }}>{items.slice(0, max).map((a, i) => <ActionRow key={`${a.link}${i}`} a={a} />)}</div>
+  const kinds = [...new Set(items.map((i) => i.kind))]
+  const shown = items.filter((i) => kind === 'all' || i.kind === kind)
   return (
     <>
-      <PageHeader title="Partner Action Centre" subtitle="Everything that needs your decision — reviews, approvals, sign-offs, renewals and risk — most urgent first." />
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 1.6fr) minmax(0, 1fr)', gap: 16 }}>
-        <Tile title={<span className="row gap-s"><Zap size={15} />Needs your attention</span>}><ActionList /></Tile>
-        <Tile title="Client Service Health — lowest first" pad={false}>{health.slice(0, 10).map(({ e, h }) => <div key={e.id} className="list-item click" onClick={() => nav(`/clients/${e.id}`)}><Ring value={h.score / 100} size={34} stroke={4} tone={HEALTH_BAND[h.band].tone}>{h.score}</Ring><span className="grow small"><b>{e.tradeName}</b><div className="tiny faint">{h.factors.filter((f) => f.score < 0.7).map((f) => f.label).join(' · ') || 'all factors healthy'}</div></span><Chip tone={HEALTH_BAND[h.band].tone}>{HEALTH_BAND[h.band].label}</Chip></div>)}</Tile>
-      </div>
+      <div className="row wrap mb act-filter"><Seg value={kind} onChange={setKind} options={[['all', `All ${items.length}`], ...kinds.map((k) => [k, `${ACTION_KIND[k]?.plain || k} ${items.filter((i) => i.kind === k).length}`])]} /><span className="grow" /><Updated /></div>
+      {GROUPS.map(([key, label, test]) => { const list = shown.filter(test); return list.length ? (
+        <section key={key} className="mb">
+          <h4 className="act-head">{label} <Chip tone={key === 'urgent' ? 'bad' : key === 'approve' ? 'violet' : 'neutral'}>{list.length}</Chip></h4>
+          {list.slice(0, max).map((a, i) => <ActionRow key={`${a.link}${i}`} a={a} />)}
+          {list.length > max && <div className="tiny faint">+{list.length - max} more</div>}
+        </section>) : null })}
     </>
   )
 }
@@ -44,25 +70,25 @@ export default function ActionCentre() {
 export function AdminHome() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
   const ids = visibleEntityIds(db, user)
-  const queries = (db.queries || []).filter((q) => q.status !== 'closed')
+  const queries = queryRows(db, user).filter((r) => r.status === 'open')
   const docs = db.docRequests.filter((r) => ['requested', 'rejected'].includes(r.status))
-  const renew = letterRenewals(db, today)
+  const renew = agreementActions(db, ids, today)
   const kbUnread = (db.knowledge || []).filter((a) => !a.reads.some((r) => r.userId === user.id && r.version === a.version)).length
   const tiles = [
-    [Building2, 'Active clients', db.entities.filter((e) => ids.has(e.id) && e.status !== 'offboarded').length, '/clients'],
-    [MessageSquare, 'Open client queries', queries.length, '/comms?tab=queries'],
+    [Building2, 'Active clients', db.entities.filter((e) => ids.has(e.id) && !isFormer(e)).length, '/clients?show=active'],
+    [MessageSquare, 'Open client queries', queries.length, '/queries?status=open'],
     [FileWarning, 'Documents awaited', docs.length, '/documents?view=requests&status=open'],
-    [FileSignature, 'Engagement letters to renew', renew.length, '/clients'],
+    [FileSignature, 'Agreement actions', renew.length, '/agreements'],
   ]
   return (
     <>
       <PageHeader title={`Good day, ${firstName(user.name)}`} subtitle="Office, client service and records at a glance." />
       <div className="grid g4 mb">{tiles.map(([I, l, v, link]) => <Tile key={l} onClick={() => nav(link)}><div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div><div className="big-num">{v}</div></Tile>)}</div>
       <div className="grid g2">
-        <Tile title="Engagement letters & renewals" pad={false}>{!renew.length ? <Empty title="All letters in place" /> : renew.map((r) => <div key={r.entity.id} className="list-item click" onClick={() => nav(`/clients/${r.entity.id}?tab=agreements`)}><span className="grow small"><b>{r.entity.tradeName}</b><div className="tiny faint">{r.detail}</div></span><Chip tone={r.kind === 'missing' ? 'warn' : 'neutral'}>{r.kind}</Chip></div>)}</Tile>
-        <Tile title="Client queries waiting" pad={false}>{!queries.length ? <Empty title="No open queries" /> : queries.slice(0, 8).map((q) => <div key={q.id} className="list-item click" onClick={() => nav(`/comms?tab=queries&q=${q.id}`)}><span className="grow small"><b>{q.subject}</b><div className="tiny faint">{db.entities.find((e) => e.id === q.entityId)?.tradeName} · {userName(db, q.assigneeId)}</div></span>{!q.firstResponseAt && q.slaDueAt < Date.now() ? <Chip tone="bad" dot>SLA breached</Chip> : <Chip>{q.priority}</Chip>}</div>)}</Tile>
+        <Tile title="Agreement actions" pad={false}>{!renew.length ? <Empty title="Nothing to do now" /> : renew.slice(0, 8).map((x) => <div key={x.id} className="list-item click" onClick={() => nav(`/clients/${x.entityId}?tab=agreements`)}><span className="grow small"><b>{x.title}</b><div className="tiny faint">{db.entities.find((e) => e.id === x.entityId)?.tradeName} · {x.detail}</div></span>{x.late && <Chip tone="warn">late</Chip>}</div>)}</Tile>
+        <Tile title="Client queries waiting" pad={false}>{!queries.length ? <Empty title="No open queries" /> : queries.slice(0, 8).map((r) => <div key={r.id} className="list-item click" onClick={() => nav(`/comms?c=query:${r.id}`)}><span className="grow small"><b>{r.q.subject}</b><div className="tiny faint">{r.no} · {r.client} · {userName(db, r.assigneeId)}</div></span>{r.overdue ? <Chip tone="bad" dot>Overdue</Chip> : <Chip>{r.category}</Chip>}</div>)}</Tile>
       </div>
-      <div className="row mt"><Button icon={BookOpen} onClick={() => nav('/knowledge')}>Knowledge base{kbUnread ? ` · ${kbUnread} to read` : ''}</Button><Button onClick={() => nav('/settings/data')}>Data requests</Button></div>
+      <div className="row mt"><Button icon={BookOpen} onClick={() => nav('/knowledge')}>Knowledge base{kbUnread ? ` · ${kbUnread} to read` : ''}</Button></div>
     </>
   )
 }

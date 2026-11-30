@@ -3,17 +3,27 @@
 import { fail } from '../../domain/errors.js'
 import { requirePerm, requireEntity, can } from '../../domain/rbac.js'
 import { letterBody } from '../../domain/practice.js'
+import { RESPONSE_HOURS } from '../../domain/comms.js'
+import { AGREEMENT_TYPES } from '../../domain/agreements.js'
+import { QUERY_CATEGORIES, QUERY_STATUS, nextQueryNo, queryAssignees, queryNo, resolveBlock } from '../../domain/queries.js'
+import { containsPii } from '../../domain/chatbot.js'
 import { uid } from '../../lib/rng.js'
-import { fyOf, addDays } from '../../lib/dates.js'
+import { fyOf, nextFy, addDays, fmtDate } from '../../lib/dates.js'
 
-export const QUERY_SLA_HOURS = { high: 4, normal: 16, low: 40 } // business hours
+export const QUERY_SLA_HOURS = RESPONSE_HOURS
 export const fill = (body, vars) => String(body).replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? `{{${k}}}`)
 
 export function practiceApi(ctx) {
   const { tx, done, now, today, notify, comm } = ctx
   const ent = (d, id) => d.entities.find((e) => e.id === id) || fail('NOT_FOUND', 'Client not found')
   const slaDue = (priority) => { let t = now(); let h = QUERY_SLA_HOURS[priority] || 16; while (h > 0) { t += 3600000; const dt = new Date(t); if (dt.getDay() !== 0 && dt.getHours() >= 10 && dt.getHours() < 19) h-- } return t }
-  const preparerOf = (d, eid) => d.engagements.find((g) => g.entityId === eid && g.status === 'active')?.team?.preparer || 'u_rajiv'
+  // the client's preparer if they can open the query, otherwise a partner who can
+  const preparerOf = (d, eid) => {
+    const staff = queryAssignees(d, eid); const preparer = d.engagements.find((g) => g.entityId === eid && g.status === 'active')?.team?.preparer
+    return (staff.find((s) => s.id === preparer) || staff.find((s) => s.role === 'partner') || staff[0])?.id || 'u_rajiv'
+  }
+  const assignee = (d, eid, id) => queryAssignees(d, eid).find((s) => s.id === id)?.id || fail('VALIDATION', 'Choose an active staff member who can see this client')
+  const noPii = (text) => { if (containsPii(text)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in queries') }
   const linkFor = (d, eid) => d.portalLinks.find((l) => l.entityId === eid)?.token || 'secure link'
   const varsFor = (d, e, extra = {}) => ({ client: e.tradeName, contact: e.contacts?.[0]?.name?.split(' ')[0] || 'Sir/Madam', firm: d.firm.name, link: linkFor(d, e.id), month: new Date(today()).toLocaleString('en-IN', { month: 'long', year: 'numeric' }), ...extra })
   return {
@@ -34,25 +44,32 @@ export function practiceApi(ctx) {
       })
     },
     // ── Client queries (tracked with SLA) ──
-    raiseQuery(actorId, entityId, { subject, body, priority = 'normal', channel = 'portal' }) {
+    // fromFirm: we are asking the client, so it starts as "Awaiting client"
+    raiseQuery(actorId, entityId, { subject, body, priority = 'normal', channel = 'portal', category = 'Other', assigneeId = '', fromFirm = false }) {
       return tx(actorId, 'query.raise', (d, u) => {
         if (u.role === 'client') { if (u.entityId !== entityId) fail('FORBIDDEN', 'Clients raise queries only for their own business') } else { requirePerm(u, 'comms.view', 'log client queries'); requireEntity(d, u, entityId) }
+        const client = u.role === 'client'; const ours = !client && !!fromFirm
         if (!subject?.trim()) fail('VALIDATION', 'Add a subject')
+        if (!QUERY_CATEGORIES.includes(category)) fail('VALIDATION', 'Choose a category from the list')
+        if (!client) noPii(`${subject} ${body || ''}`)
         const e = ent(d, entityId)
-        const q = { id: uid('q'), entityId, subject: subject.trim(), body: (body || '').trim(), priority: QUERY_SLA_HOURS[priority] ? priority : 'normal', channel, raisedBy: u.id, raisedByClient: u.role === 'client', assigneeId: preparerOf(d, entityId), status: 'open', createdAt: now(), slaDueAt: slaDue(priority), replies: [] }
-        d.queries ||= []; d.queries.unshift(q)
-        notify(d, q.assigneeId, { type: 'query', title: `Client query — ${e.tradeName}`, body: q.subject, link: `/comms?tab=queries&q=${q.id}` })
-        return done(q.id, { target: { type: 'query', id: q.id, label: q.subject }, entityId, summary: `Query raised${u.role === 'client' ? ' by client' : ''}: ${q.subject} (SLA ${QUERY_SLA_HOURS[q.priority]} business hours)` })
+        d.queries ||= []
+        const q = { id: uid('q'), no: nextQueryNo(d.queries), entityId, subject: subject.trim(), body: (body || '').trim(), category, priority: QUERY_SLA_HOURS[priority] ? priority : 'normal', channel: client || ours ? 'portal' : channel, raisedBy: u.id, raisedByClient: client, fromFirm: ours, assigneeId: !client && assigneeId ? assignee(d, entityId, assigneeId) : preparerOf(d, entityId), status: ours ? 'answered' : 'open', createdAt: now(), slaDueAt: slaDue(priority), replies: [] }
+        d.queries.unshift(q)
+        if (ours) comm(d, { entityId, channel: 'portal', from: u.id, body: `Question: ${q.subject}${q.body ? `. ${q.body}` : ''}`, template: 'query_reply' })
+        if (q.assigneeId !== u.id) notify(d, q.assigneeId, { type: 'query', title: `${ours ? 'Question to client' : 'Client query'} — ${e.tradeName}`, body: q.subject, link: `/comms?c=query:${q.id}` })
+        return done(q.id, { target: { type: 'query', id: q.id, label: q.subject }, entityId, summary: ours ? `Query ${queryNo(q)} sent to client: ${q.subject}` : `Query ${queryNo(q)} raised${client ? ' by client' : ''}: ${q.subject} (SLA ${QUERY_SLA_HOURS[q.priority]} business hours)` })
       })
     },
     replyQuery(actorId, id, { text, internal = false }) {
       return tx(actorId, internal ? 'query.note' : 'query.reply', (d, u) => {
         const q = (d.queries || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Query not found')
-        if (u.role === 'client') { if (u.entityId !== q.entityId) fail('FORBIDDEN', 'Not your query'); if (internal) fail('FORBIDDEN', 'Clients cannot add internal notes') } else requireEntity(d, u, q.entityId)
+        if (u.role === 'client') { if (u.entityId !== q.entityId) fail('FORBIDDEN', 'Not your query'); if (internal) fail('FORBIDDEN', 'Clients cannot add internal notes') } else { requirePerm(u, 'comms.view', 'reply to queries'); requireEntity(d, u, q.entityId); noPii(text) }
         if (!text?.trim()) fail('VALIDATION', 'Reply is empty')
+        if (u.role !== 'client' && !internal && q.status === 'closed') fail('INVALID_TRANSITION', 'Reopen this query before replying')
         q.replies.push({ by: u.id, at: now(), text: text.trim(), internal: !!internal, client: u.role === 'client' })
         if (u.role !== 'client' && !internal) { if (!q.firstResponseAt) q.firstResponseAt = now(); q.status = 'answered'; comm(d, { entityId: q.entityId, channel: 'portal', from: u.id, body: `Re: ${q.subject} — ${text.trim()}`, template: 'query_reply' }) }
-        if (u.role === 'client') { q.status = 'open'; notify(d, q.assigneeId, { type: 'query', title: `Client replied — ${q.subject}`, body: text.slice(0, 80), link: `/comms?tab=queries&q=${q.id}` }) }
+        if (u.role === 'client') { q.status = 'open'; delete q.closedAt; notify(d, q.assigneeId, { type: 'query', title: `Client replied — ${q.subject}`, body: text.slice(0, 80), link: `/comms?c=query:${q.id}` }) }
         return done(true, { target: { type: 'query', id: q.id }, entityId: q.entityId, summary: `${internal ? 'Internal note on' : 'Reply to'} query “${q.subject}”` })
       })
     },
@@ -60,9 +77,9 @@ export function practiceApi(ctx) {
       return tx(actorId, 'query.update', (d, u) => {
         requirePerm(u, 'comms.view', 'manage queries')
         const q = (d.queries || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Query not found'); requireEntity(d, u, q.entityId)
-        if (assigneeId) { const a = d.users.find((x) => x.id === assigneeId && x.active !== false) || fail('VALIDATION', 'Choose an active staff member'); q.assigneeId = a.id; notify(d, a.id, { type: 'query', title: `Query assigned to you — ${q.subject}`, body: ent(d, q.entityId).tradeName, link: `/comms?tab=queries&q=${q.id}` }) }
-        if (status) { if (!['open', 'answered', 'closed'].includes(status)) fail('VALIDATION', 'Unknown status'); if (status === 'closed' && !q.replies.some((r) => !r.internal && !r.client)) fail('VALIDATION', 'Reply to the client before closing'); q.status = status; if (status === 'closed') q.closedAt = now() }
-        return done(true, { target: { type: 'query', id: q.id }, entityId: q.entityId, summary: `Query “${q.subject}” ${status ? `→ ${status}` : ''}${assigneeId ? ` assigned to ${d.users.find((x) => x.id === assigneeId).name}` : ''}` })
+        if (assigneeId) { q.assigneeId = assignee(d, q.entityId, assigneeId); if (q.assigneeId !== u.id) notify(d, q.assigneeId, { type: 'query', title: `Query assigned to you — ${q.subject}`, body: ent(d, q.entityId).tradeName, link: `/comms?c=query:${q.id}` }) }
+        if (status) { if (!Object.hasOwn(QUERY_STATUS, status)) fail('VALIDATION', 'Unknown status'); const block = status === 'closed' && resolveBlock(q); if (block) fail('VALIDATION', block); q.status = status; if (status === 'closed') q.closedAt = now(); else delete q.closedAt }
+        return done(true, { target: { type: 'query', id: q.id }, entityId: q.entityId, summary: `Query “${q.subject}” ${status ? `→ ${QUERY_STATUS[status][0]}` : ''}${assigneeId ? ` assigned to ${d.users.find((x) => x.id === assigneeId).name}` : ''}` })
       })
     },
     // ── Templates & scheduled messages ──
@@ -155,10 +172,12 @@ export function practiceApi(ctx) {
       })
     },
     // ── Engagement letters ──
-    generateLetter(actorId, entityId) {
+    // for this financial year, or the next one (renewal)
+    generateLetter(actorId, entityId, { fy: label = '' } = {}) {
       return tx(actorId, 'letter.generate', (d, u) => {
         requirePerm(u, 'clients.manage', 'issue engagement letters'); requireEntity(d, u, entityId)
-        const e = ent(d, entityId); const fy = fyOf(today())
+        const e = ent(d, entityId); const cur = fyOf(today())
+        const fy = [cur, nextFy(cur)].find((f) => f.label === (label || cur.label)) || fail('VALIDATION', 'Letters can be drafted for this financial year or the next one')
         const gs = d.engagements.filter((g) => g.entityId === entityId && g.status === 'active')
         if (!gs.length) fail('VALIDATION', 'No active services to cover')
         d.engagementLetters ||= []
@@ -167,6 +186,7 @@ export function practiceApi(ctx) {
         for (const p of prev) p.status = 'superseded'
         const body = letterBody(d, e, gs, fy)
         const l = { id: uid('el'), entityId, fy: fy.label, version: prev.length + 1, engagementIds: gs.map((g) => g.id), sections: body.sections, total: body.total, status: 'draft', createdBy: u.id, createdAt: now() }
+        l.version = d.engagementLetters.filter((x) => x.entityId === entityId && x.fy === fy.label).length + 1
         d.engagementLetters.unshift(l)
         return done(l.id, { target: { type: 'letter', id: l.id }, entityId, summary: `Engagement letter ${fy.label} v${l.version} drafted for ${e.tradeName} — ₹${body.total.toLocaleString('en-IN')} estimated annual fee` })
       })
@@ -180,6 +200,70 @@ export function practiceApi(ctx) {
         const e = ent(d, l.entityId)
         comm(d, { entityId: e.id, channel: 'portal', from: u.id, body: `Engagement letter for ${l.fy} is ready for your acceptance in the portal (OTP e-acceptance).`, template: 'engagement_letter', auto: true })
         return done(true, { target: { type: 'letter', id: l.id }, entityId: e.id, summary: `Engagement letter ${l.fy} sent to ${e.tradeName} for OTP acceptance` })
+      })
+    },
+    // ── Other agreements (retainers, NDAs…): add, change, or renew one ──
+    saveAgreement(actorId, id, { entityId, name, type, start, end = null, signedOn = null, docId = null, renewsId = null }) {
+      return tx(actorId, id ? 'agreement.update' : 'agreement.create', (d, u) => {
+        requirePerm(u, 'clients.manage', 'manage agreements')
+        d.agreements ||= []
+        const old = id ? d.agreements.find((x) => x.id === id) || fail('NOT_FOUND', 'Agreement not found') : null
+        const eid = old ? old.entityId : entityId
+        requireEntity(d, u, eid)
+        const e = ent(d, eid)
+        const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '')
+        if (!name?.trim()) fail('VALIDATION', 'Add the agreement name')
+        if (containsPii(name)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in the agreement name')
+        if (!AGREEMENT_TYPES.includes(type)) fail('VALIDATION', 'Choose the agreement type')
+        if (!isDate(start)) fail('VALIDATION', 'Add the start date')
+        if (end && !isDate(end)) fail('VALIDATION', 'Check the end date')
+        if (end && end < start) fail('VALIDATION', 'The end date is before the start date')
+        if (signedOn && !isDate(signedOn)) fail('VALIDATION', 'Check the signed date')
+        if (signedOn && signedOn > today()) fail('VALIDATION', 'The signed date cannot be in the future')
+        if (docId && !d.documents.some((x) => x.id === docId && x.entityId === eid)) fail('VALIDATION', 'Choose a file that belongs to this client')
+        const values = { name: name.trim(), type, start, end: end || null, signedOn: signedOn || null, docId: docId || null }
+        if (old) {
+          const next = d.agreements.find((x) => x.renewsId === old.id)
+          if (next && !values.signedOn) fail('VALIDATION', 'This agreement has been renewed, so its signed date must stay')
+          const prev = d.agreements.find((x) => x.id === old.renewsId)
+          if (next && (!values.end || values.end >= next.start)) fail('VALIDATION', `This agreement has been renewed from ${fmtDate(next.start)}. It must end before that`)
+          if (prev && values.start <= prev.end) fail('VALIDATION', `The earlier agreement ends on ${fmtDate(prev.end)}. This one must start after that`)
+          const before = Object.fromEntries(Object.keys(values).map((k) => [k, old[k]]))
+          if (values.end !== old.end) old.noRenewal = false // a new end date needs a new decision
+          Object.assign(old, values, { updatedBy: u.id, updatedAt: now() })
+          return done(old.id, { target: { type: 'agreement', id: old.id, label: old.name }, entityId: eid, before, after: values, summary: `Agreement updated for ${e.tradeName}: ${old.name}` })
+        }
+        if (renewsId) {
+          const prev = d.agreements.find((x) => x.id === renewsId && x.entityId === eid) || fail('NOT_FOUND', 'The agreement to renew was not found')
+          if (!prev.signedOn || !prev.end) fail('INVALID_TRANSITION', 'Only a signed agreement with an end date can be renewed')
+          if (d.agreements.some((x) => x.renewsId === prev.id)) fail('CONFLICT', 'This agreement already has a renewal')
+          if (start <= prev.end) fail('VALIDATION', `The renewal must start after ${fmtDate(prev.end)}`)
+          prev.noRenewal = false
+        }
+        const a = { id: uid('ag'), entityId: eid, ...values, renewsId: renewsId || null, noRenewal: false, createdBy: u.id, createdAt: now() }
+        d.agreements.unshift(a)
+        return done(a.id, { target: { type: 'agreement', id: a.id, label: a.name }, entityId: eid, after: values, summary: `Agreement ${renewsId ? 'renewed' : 'added'} for ${e.tradeName}: ${a.name}` })
+      })
+    },
+    // It will simply end: stop asking for a renewal.
+    skipRenewal(actorId, id) {
+      return tx(actorId, 'agreement.no_renewal', (d, u) => {
+        requirePerm(u, 'clients.manage', 'manage agreements')
+        const a = (d.agreements || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Agreement not found'); requireEntity(d, u, a.entityId)
+        if (d.agreements.some((x) => x.renewsId === a.id)) fail('CONFLICT', 'This agreement already has a renewal')
+        a.noRenewal = true
+        return done(true, { target: { type: 'agreement', id: a.id, label: a.name }, entityId: a.entityId, summary: `Agreement will not be renewed: ${a.name}` })
+      })
+    },
+    // Only one that was never signed, e.g. added by mistake. Signed agreements stay on record.
+    removeAgreement(actorId, id) {
+      return tx(actorId, 'agreement.remove', (d, u) => {
+        requirePerm(u, 'clients.manage', 'manage agreements')
+        const a = (d.agreements || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Agreement not found'); requireEntity(d, u, a.entityId)
+        if (a.signedOn) fail('INVALID_TRANSITION', 'A signed agreement stays on record. Change its end date instead')
+        if (d.agreements.some((x) => x.renewsId === a.id)) fail('CONFLICT', 'This agreement has a renewal')
+        d.agreements = d.agreements.filter((x) => x.id !== id)
+        return done(true, { target: { type: 'agreement', id, label: a.name }, entityId: a.entityId, before: { name: a.name, type: a.type, start: a.start, end: a.end }, summary: `Unsigned agreement removed: ${a.name}` })
       })
     },
     // ── Data deletion (client offboarding) — two-person rule, retention aware ──

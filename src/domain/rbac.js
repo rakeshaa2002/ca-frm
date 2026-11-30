@@ -27,20 +27,65 @@ const P = {
   support: ['support.console'],
 }
 
-export const ROLES = {
-  partner: { label: 'Owner / Managing Partner', short: 'Managing Partner', scope: 'firm', perms: [...P.partner, ...STAFF_BASE] },
-  ca: { label: 'Partner (CA reviewer)', short: 'Partner', scope: 'assigned', perms: [...P.ca, ...STAFF_BASE] },
-  manager: { label: 'Tax / Audit Manager', short: 'Manager', scope: 'team', perms: [...P.manager, ...STAFF_BASE] },
-  senior: { label: 'Accountant / Executive', short: 'Executive', scope: 'assigned', perms: [...P.senior, ...STAFF_BASE] },
-  article: { label: 'Junior Staff / Article', short: 'Junior', scope: 'assigned', perms: [...P.article, ...STAFF_BASE] },
-  hr: { label: 'HR Manager', short: 'HR', scope: 'none', perms: [...P.hr, ...STAFF_BASE] },
-  admin: { label: 'Admin Manager', short: 'Admin', scope: 'firm-basic', perms: [...P.admin, ...STAFF_BASE] },
-  billing: { label: 'Accounts Manager', short: 'Accounts', scope: 'firm-basic', perms: [...P.billing, ...STAFF_BASE] },
-  client: { label: 'Client user', short: 'Client', scope: 'own', perms: P.client },
-  support: { label: 'Arquette support', short: 'Support', scope: 'none', perms: P.support },
+export const BASE_ROLES = {
+  partner: { label: 'Owner / Managing Partner', short: 'Managing Partner', scope: 'firm', perms: [...P.partner, ...STAFF_BASE], system: true },
+  ca: { label: 'Partner (CA reviewer)', short: 'Partner', scope: 'assigned', perms: [...P.ca, ...STAFF_BASE], system: true },
+  manager: { label: 'Tax / Audit Manager', short: 'Manager', scope: 'team', perms: [...P.manager, ...STAFF_BASE], system: true },
+  senior: { label: 'Accountant / Executive', short: 'Executive', scope: 'assigned', perms: [...P.senior, ...STAFF_BASE], system: true },
+  article: { label: 'Junior Staff / Article', short: 'Junior', scope: 'assigned', perms: [...P.article, ...STAFF_BASE], system: true },
+  hr: { label: 'HR Manager', short: 'HR', scope: 'none', perms: [...P.hr, ...STAFF_BASE], system: true },
+  admin: { label: 'Admin Manager', short: 'Admin', scope: 'firm-basic', perms: [...P.admin, ...STAFF_BASE], system: true },
+  billing: { label: 'Accounts Manager', short: 'Accounts', scope: 'firm-basic', perms: [...P.billing, ...STAFF_BASE], system: true },
+  client: { label: 'Client user', short: 'Client', scope: 'own', perms: P.client, system: true },
+  support: { label: 'Arquette support', short: 'Support', scope: 'none', perms: P.support, system: true },
 }
-export const STAFF_ROLES = ['partner', 'ca', 'manager', 'senior', 'article', 'hr', 'admin', 'billing']
-export const ALL_PERMS = [...new Set(Object.values(ROLES).flatMap((r) => r.perms))].sort()
+export { STAFF_BASE }
+export const ROLE_SCOPES = [
+  ['assigned', 'Assigned clients only'],
+  ['team', 'Own team’s clients'],
+  ['firm-basic', 'All clients (basic view)'],
+  ['firm', 'Whole firm (full access)'],
+  ['none', 'Internal only (no clients)'],
+]
+export const PARTNER_LOCKED_PERMS = ['settings.users', 'audit.view']
+export const PARTNER_ONLY_PERMS = ['settings.users', 'settings.manage', 'licence.manage', 'data.delete', 'accounting.firm_books']
+export const ROLES = {}
+export const STAFF_ROLES = []
+export const ALL_PERMS = [...new Set(Object.values(BASE_ROLES).flatMap((r) => r.perms))].sort()
+
+export function cloneRoles(source = BASE_ROLES) {
+  const out = {}
+  for (const [k, v] of Object.entries(source)) {
+    out[k] = { label: v.label, short: v.short, scope: v.scope, perms: [...(v.perms || [])], ...(v.system ? { system: true } : {}), ...(v.custom ? { custom: true } : {}) }
+  }
+  return out
+}
+
+export function syncRoles(dbRoles) {
+  const merged = cloneRoles(BASE_ROLES)
+  if (dbRoles && typeof dbRoles === 'object') {
+    for (const [k, v] of Object.entries(dbRoles)) {
+      if (!v || ['client', 'support'].includes(k)) continue
+      const base = BASE_ROLES[k]
+      const cleanPerms = [...new Set((v.perms || []).filter((p) => ALL_PERMS.includes(p)))]
+      if (k === 'partner') {
+        for (const p of PARTNER_LOCKED_PERMS) if (!cleanPerms.includes(p)) cleanPerms.push(p)
+      }
+      merged[k] = {
+        label: v.label || base?.label || k,
+        short: v.short || base?.short || v.label || k,
+        scope: v.scope || base?.scope || 'assigned',
+        perms: cleanPerms,
+        ...(base ? { system: true } : { custom: true }),
+      }
+    }
+  }
+  for (const k of Object.keys(ROLES)) delete ROLES[k]
+  Object.assign(ROLES, merged)
+  STAFF_ROLES.length = 0
+  STAFF_ROLES.push(...Object.keys(ROLES).filter((k) => !['client', 'support'].includes(k)))
+}
+syncRoles()
 
 export const can = (user, perm) => !!user && user.active !== false && !!ROLES[user.role]?.perms.includes(perm)
 export function requirePerm(user, perm, what) {

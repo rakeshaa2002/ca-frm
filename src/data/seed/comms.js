@@ -1,5 +1,6 @@
 // Document library, communication threads and notifications. ALL DATA IS FICTIONAL.
 import { rng, fakeSha256 } from '../../lib/rng.js'
+import { homeFor } from '../../domain/documents.js'
 import { addDays, msOf, fmtMonth, monthKey, addMonths, monthStart, dateOf } from '../../lib/dates.js'
 
 const MIME = { pdf: 'application/pdf', jpg: 'image/jpeg', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
@@ -16,29 +17,30 @@ export function seedDocuments(db, { curFy, today, focus }) {
       const at = msOf(addDays(o.date || addDays(today, -r.int(20, 300)), (v - 1) * 9), 11 + v, 15)
       versions.push({ v, fileName: `${title.replace(/[^A-Za-z0-9]+/g, '_').slice(0, 40)}${v > 1 ? `_v${v}` : ''}.${ext}`, size: r.int(80, 2400) * 1024, mime: MIME[ext], sha256: fakeSha256(`${id}-${v}`), at, by: o.by || 'u_meera', byType: o.byType || 'staff', scan: 'clean', note: v === 1 ? 'Initial upload' : r.pick(['Signed copy', 'Revised figures', 'Client re-uploaded clearer scan']) })
     }
-    docs.push({ id, entityId: e.id, folder, title, docType: o.docType || null, period: o.period || '', sensitivity: o.sensitivity || 'normal', retentionYears: o.retention || 8, expiresOn: o.expiresOn || null, requestId: o.requestId || null, taskId: o.taskId || null, tags: o.tags || [], versions, ocrText: o.ocr || '' })
+    docs.push({ id, entityId: e.id, folder, category: o.category || 'Other', title, docType: o.docType || null, period: o.period || '', sensitivity: o.sensitivity || 'normal', retentionYears: o.retention || 8, expiresOn: o.expiresOn || null, requestId: o.requestId || null, taskId: o.taskId || null, tags: o.tags || [], versions, ocrText: o.ocr || '' })
     return docs.at(-1)
   }
   const prevLabel = `FY ${curFy.startYear - 1}-${String(curFy.startYear).slice(2)}`
   for (const e of db.entities) {
-    add(e, 'KYC & registrations', `PAN — ${e.legalName}`, 'jpg', { sensitivity: 'restricted', docType: 'pan', ocr: `INCOME TAX DEPARTMENT Permanent Account Number ${e.pan} ${e.legalName.toUpperCase()}` })
-    if (e.gstins.length) add(e, 'KYC & registrations', 'GST registration certificate (REG-06)', 'pdf', { docType: 'gst_reg', ocr: `Form GST REG-06 Registration Certificate GSTIN ${e.gstins[0].gstin} Legal name ${e.legalName}` })
-    if (e.cin) add(e, 'KYC & registrations', 'Certificate of incorporation', 'pdf', { docType: 'coi', ocr: `Certificate of Incorporation ${e.legalName} CIN ${e.cin}` })
-    if (e.llpin) add(e, 'KYC & registrations', 'LLP incorporation certificate & agreement', 'pdf', { docType: 'llp_agreement', versions: 2, ocr: `LLPIN ${e.llpin} ${e.legalName}` })
-    if (e.type === 'Partnership') add(e, 'KYC & registrations', 'Partnership deed (registered)', 'pdf', { versions: 2 })
-    if (e.type === 'Trust') add(e, 'KYC & registrations', 'Trust deed & 12A/80G registration', 'pdf')
-    if (e.type !== 'Individual') add(e, 'Agreements', 'Rent agreement — registered office', 'pdf', { expiresOn: e.id === 'e_kavya' ? addDays(today, -12) : e.id === 'e_orbit' ? addDays(today, 21) : addDays(today, r.int(90, 500)), ocr: 'Leave and licence agreement' })
-    for (const d of e.dscs) add(e, 'KYC & registrations', `DSC certificate — ${d.holder}`, 'pdf', { expiresOn: d.expiresOn, sensitivity: 'confidential', docType: 'dsc' })
-    add(e, 'Agreements', `Engagement letter — ${curFy.label}`, 'pdf', { date: addDays(curFy.start, r.int(0, 20)), by: 'u_rajiv', ocr: `Engagement letter ${e.legalName} scope of services fees` })
-    if (['Pvt Ltd', 'Public Ltd', 'LLP', 'Trust'].includes(e.type) || e.flags?.taxAudit) add(e, 'Financials', `Audited financial statements — ${prevLabel}`, 'pdf', { date: dateOf(curFy.startYear, 9, 20), versions: 2, ocr: `Balance sheet as at 31 March ${curFy.startYear} ${e.legalName}` })
-    if (e.services.includes('itr')) add(e, 'Income tax', `ITR-V acknowledgement — ${prevLabel}`, 'pdf', { date: dateOf(curFy.startYear, e.flags?.taxAudit || e.cin ? 10 : 7, 24) })
-    if (e.gstins.length && e.services.includes('gst_monthly')) for (const k of [2, 3]) { const mk = monthKey(addMonths(monthStart(today), -k)); add(e, 'GST', `GSTR-3B acknowledgement — ${fmtMonth(mk)}`, 'pdf', { date: addDays(`${monthKey(addMonths(`${mk}-01`, 1))}-01`, 18), period: fmtMonth(mk) }) }
+    add(e, 'Client onboarding', `PAN — ${e.legalName}`, 'jpg', { category: 'PAN', sensitivity: 'restricted', docType: 'pan', ocr: `INCOME TAX DEPARTMENT Permanent Account Number ${e.pan} ${e.legalName.toUpperCase()}` })
+    if (e.gstins.length) add(e, 'Client onboarding', 'GST registration certificate (REG-06)', 'pdf', { category: 'GST registration', docType: 'gst_reg', ocr: `Form GST REG-06 Registration Certificate GSTIN ${e.gstins[0].gstin} Legal name ${e.legalName}` })
+    if (e.cin) add(e, 'Client onboarding', 'Certificate of incorporation', 'pdf', { category: 'Incorporation / deed', docType: 'coi', ocr: `Certificate of Incorporation ${e.legalName} CIN ${e.cin}` })
+    if (e.llpin) add(e, 'Client onboarding', 'LLP incorporation certificate & agreement', 'pdf', { category: 'Incorporation / deed', docType: 'llp_agreement', versions: 2, ocr: `LLPIN ${e.llpin} ${e.legalName}` })
+    if (e.type === 'Partnership') add(e, 'Client onboarding', 'Partnership deed (registered)', 'pdf', { category: 'Incorporation / deed', versions: 2 })
+    if (e.type === 'Trust') add(e, 'Client onboarding', 'Trust deed & 12A/80G registration', 'pdf', { category: 'Incorporation / deed' })
+    if (e.type !== 'Individual') add(e, 'Client onboarding', 'Rent agreement — registered office', 'pdf', { category: 'Agreement', expiresOn: e.id === 'e_kavya' ? addDays(today, -12) : e.id === 'e_orbit' ? addDays(today, 21) : addDays(today, r.int(90, 500)), ocr: 'Leave and licence agreement' })
+    for (const d of e.dscs) add(e, 'Client onboarding', `DSC certificate — ${d.holder}`, 'pdf', { category: 'DSC certificate', expiresOn: d.expiresOn, sensitivity: 'confidential', docType: 'dsc' })
+    add(e, 'Client onboarding', `Engagement letter — ${curFy.label}`, 'pdf', { category: 'Engagement letter', period: curFy.label, date: addDays(curFy.start, r.int(0, 20)), by: 'u_rajiv', ocr: `Engagement letter ${e.legalName} scope of services fees` })
+    if (['Pvt Ltd', 'Public Ltd', 'LLP', 'Trust'].includes(e.type) || e.flags?.taxAudit) add(e, 'Financials', `Audited financial statements — ${prevLabel}`, 'pdf', { category: 'Financial statement', period: prevLabel, date: dateOf(curFy.startYear, 9, 20), versions: 2, ocr: `Balance sheet as at 31 March ${curFy.startYear} ${e.legalName}` })
+    if (e.services.includes('itr')) add(e, 'Income tax', `ITR-V acknowledgement — ${prevLabel}`, 'pdf', { category: 'Filing acknowledgement', period: prevLabel, date: dateOf(curFy.startYear, e.flags?.taxAudit || e.cin ? 10 : 7, 24) })
+    if (e.gstins.length && e.services.includes('gst_monthly')) for (const k of [2, 3]) { const mk = monthKey(addMonths(monthStart(today), -k)); add(e, 'GST', `GSTR-3B acknowledgement — ${fmtMonth(mk)}`, 'pdf', { category: 'Filing acknowledgement', date: addDays(`${monthKey(addMonths(`${mk}-01`, 1))}-01`, 18), period: fmtMonth(mk) }) }
   }
   // Uploads attached to document requests that were uploaded/accepted
   for (const rq of db.docRequests) {
     if (!['uploaded', 'accepted'].includes(rq.status)) continue
     const e = db.entities.find((x) => x.id === rq.entityId)
-    const d = add(e, rq.docType === 'bank_statement' ? 'Bank statements' : 'GST', rq.title, rq.docType === 'bank_statement' ? 'pdf' : 'xlsx', { by: e.contacts[0]?.id || 'client', byType: 'client', date: addDays(rq.requestedOn, 1), requestId: rq.id, taskId: rq.taskId, period: rq.period, docType: rq.docType })
+    const home = homeFor(rq.docType)
+    const d = add(e, home.folder, rq.title, rq.docType === 'bank_statement' ? 'pdf' : 'xlsx', { category: home.category, by: e.contacts[0]?.id || 'client', byType: 'client', date: addDays(rq.requestedOn, 1), requestId: rq.id, taskId: rq.taskId, period: rq.period, docType: rq.docType })
     if (rq.status === 'uploaded') { d.versions[0].scan = 'clean'; d.versions[0].note = 'Uploaded from phone (portal)' }
     rq.documentIds.push(d.id)
   }
@@ -66,7 +68,7 @@ export function seedComms(db, { today, focus }) {
   m('e_lakshmi', 'whatsapp', 'out', 3, 10, 'Reminder: bank statements for the full year are needed to reply to the income-tax notice. Reply is due in 2 days.', { auto: true, from: 'u_prakash', status: 'read' })
   m('e_lakshmi', 'whatsapp', 'in', 3, 18, 'Bank manager on leave, will try tomorrow.', {})
   m('e_greenfield', 'email', 'out', 7, 11, 'Following up on the signed financial statements needed for AOC-4. The filing is now overdue.', { subject: 'AOC-4 — signed financials pending', from: 'u_fatima' })
-  m('e_sundaram', 'portal', 'in', 10, 11, 'Approved the additional stock audit fee.', { from: 'client' })
+  m('e_sundaram', 'portal', 'in', 10, 11, 'Approved the additional stock audit fee.', { from: 'client', auto: true })
   m('e_kavya', 'whatsapp', 'out', 5, 12, 'Your DSC has expired. We have started the renewal — please complete the video KYC link from the CA.', { from: 'u_fatima', status: 'read' })
   db.communications = msgs
 }

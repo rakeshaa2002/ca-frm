@@ -1,11 +1,11 @@
 // Firm billing + extra work (blueprint §11 revenue leakage, §18 "Extra work": unapproved work
 // cannot be silently invoiced; approved work appears on a billing draft).
 import { fail } from '../../domain/errors.js'
-import { requirePerm, can } from '../../domain/rbac.js'
-import { invoiceTotals, invoiceBalance, reviewExtraWork, clientDecision, assertInvoiceable, extraAmount, SAC } from '../../domain/billing.js'
+import { requirePerm, requireEntity, can } from '../../domain/rbac.js'
+import { invoiceTotals, invoiceBalance, paidState, reviewExtraWork, clientDecision, assertInvoiceable, extraAmount, SAC } from '../../domain/billing.js'
 import { postInvoice, postReceipt } from '../../domain/firmbooks.js'
 import { reverseJournal } from '../../domain/ledger.js'
-import { addDays, fyOf } from '../../lib/dates.js'
+import { addDays, fyOf, fmtDate } from '../../lib/dates.js'
 import { uid } from '../../lib/rng.js'
 
 export function billingApi(ctx) {
@@ -20,13 +20,13 @@ export function billingApi(ctx) {
   const retotal = (d, inv) => Object.assign(inv, invoiceTotals(inv.lines, d.firm.stateCode, ent(d, inv.entityId).stateCode))
 
   return {
-    createInvoice(actorId, { entityId, lines, date, dueDate, notes = '' }) {
+    createInvoice(actorId, { entityId, lines, date, dueDate, period = '', notes = '' }) {
       return tx(actorId, 'invoice.create', (d, u) => {
         requirePerm(u, 'billing.manage', 'create invoices')
         ent(d, entityId)
         const clean = (lines || []).filter((l) => l.desc && Number(l.amount) > 0).map((l) => ({ desc: l.desc, sac: SAC, qty: Number(l.qty || 1), rate: Number(l.rate || l.amount), amount: Number(l.amount), source: l.source || 'manual', refId: l.refId || null }))
         if (!clean.length) fail('VALIDATION', 'Add at least one line with an amount')
-        const inv = { id: uid('inv'), number: '', entityId, date: date || today(), dueDate: dueDate || addDays(date || today(), 15), lines: clean, status: 'draft', payments: [], createdBy: u.id, approvedBy: null, extraWorkIds: [], notes }
+        const inv = { id: uid('inv'), number: '', entityId, date: date || today(), dueDate: dueDate || addDays(date || today(), 15), lines: clean, period: String(period).trim().slice(0, 40), status: 'draft', payments: [], createdBy: u.id, approvedBy: null, extraWorkIds: [], notes }
         retotal(d, inv); d.invoices.push(inv)
         return done(inv.id, { target: { type: 'invoice', id: inv.id }, entityId, summary: `Draft invoice created — ₹${inv.total.toLocaleString('en-IN')}` })
       })
@@ -54,7 +54,7 @@ export function billingApi(ctx) {
         const e = ent(d, inv.entityId)
         const j = postInvoice(d, inv, { by: u.id, now: now() })
         const c = e.contacts?.[0]
-        comm(d, { entityId: e.id, channel: c?.whatsappConsent?.given ? 'whatsapp' : 'email', from: u.id, subject: `Invoice ${inv.number}`, body: `Invoice ${inv.number} for ₹${inv.total.toLocaleString('en-IN')} is ready. Pay by UPI from your secure link — due ${inv.dueDate}.`, template: 'invoice', auto: true })
+        comm(d, { entityId: e.id, channel: c?.whatsappConsent?.given ? 'whatsapp' : 'email', from: u.id, subject: `Invoice ${inv.number}`, body: `Invoice ${inv.number} for ₹${inv.total.toLocaleString('en-IN')} is ready. Pay by UPI from your secure link — due ${fmtDate(inv.dueDate)}.`, template: 'invoice', auto: true })
         return done(inv.number, { target: { type: 'invoice', id, label: inv.number }, entityId: e.id, summary: `Invoice ${inv.number} approved & sent; posted to firm books as ${j.number}` })
       })
     },
@@ -88,12 +88,22 @@ export function billingApi(ctx) {
         return done(true, { target: { type: 'invoice', id, label: inv.number || 'draft' }, entityId: inv.entityId, summary: `Invoice ${inv.number || 'draft'} voided — ${reason}${inv.journalId ? ' (posting reversed)' : ''}` })
       })
     },
-    sendReminder(actorId, id) {
+    sendReminder(actorId, id) { return this.sendReminders(actorId, [id]) },
+    // One message per client, listing every selected invoice that client still owes.
+    sendReminders(actorId, ids) {
       return tx(actorId, 'invoice.reminder', (d, u) => {
         requirePerm(u, 'billing.manage', 'send reminders')
-        const inv = getInv(d, id); const e = ent(d, inv.entityId); const c = e.contacts?.[0]
-        comm(d, { entityId: e.id, channel: c?.whatsappConsent?.given ? 'whatsapp' : 'email', from: u.id, subject: `Payment reminder — ${inv.number}`, body: `Gentle reminder: invoice ${inv.number} (₹${invoiceBalance(inv).toLocaleString('en-IN')}) was due on ${inv.dueDate}. Pay by UPI from your secure link.`, template: 'payment_reminder', auto: true })
-        return done(true, { target: { type: 'invoice', id }, entityId: e.id, summary: `Payment reminder sent for ${inv.number}` })
+        const list = [...new Set(ids || [])].map((id) => getInv(d, id))
+        if (!list.length) fail('VALIDATION', 'Select at least one invoice')
+        for (const inv of list) if (!['unpaid', 'part'].includes(paidState(inv))) fail('VALIDATION', `${inv.number || 'This draft'} has nothing to collect — select only unpaid or part-paid invoices`)
+        const byClient = new Map()
+        for (const inv of list) byClient.set(inv.entityId, [...(byClient.get(inv.entityId) || []), inv])
+        for (const [entityId, invs] of byClient) {
+          const c = ent(d, entityId).contacts?.[0]
+          const items = invs.map((v) => `${v.number} (₹${invoiceBalance(v).toLocaleString('en-IN')}, ${v.dueDate < today() ? 'was due' : 'due'} ${fmtDate(v.dueDate)})`).join('; ')
+          comm(d, { entityId, channel: c?.whatsappConsent?.given ? 'whatsapp' : 'email', from: u.id, subject: `Payment reminder — ${invs.map((v) => v.number).join(', ')}`, body: `Gentle reminder: ${items}. Pay by UPI from your secure link.`, template: 'payment_reminder', auto: true })
+        }
+        return done({ invoices: list.length, clients: byClient.size }, { target: { type: 'invoice', id: list[0].id, label: list.map((v) => v.number).join(', ') }, entityId: byClient.size === 1 ? list[0].entityId : null, summary: `Payment reminder sent for ${list.map((v) => v.number).join(', ')}` })
       })
     },
     // Extra work
@@ -101,6 +111,7 @@ export function billingApi(ctx) {
       return tx(actorId, 'extra.log', (d, u) => {
         requirePerm(u, 'extrawork.log', 'log extra work')
         ent(d, entityId)
+        requireEntity(d, u, entityId)
         if (!description?.trim()) fail('VALIDATION', 'Describe the work done')
         if (!(Number(hours) > 0)) fail('VALIDATION', 'Hours must be more than zero')
         const g = d.engagements.find((x) => x.entityId === entityId)

@@ -1,9 +1,11 @@
 // Shared helpers for service modules: actor resolution, audit trail, notifications, communications.
 import { fail } from '../domain/errors.js'
+import { syncRoles } from '../domain/rbac.js'
 import { uid } from '../lib/rng.js'
 import { todayIso } from '../lib/dates.js'
 
 export function makeCtx(store, { now = () => Date.now(), today = () => todayIso(), device = 'Chrome · Windows' } = {}) {
+  syncRoles(store.get()?.roles)
   const db = () => store.get()
   const userOf = (d, id) => d.users.find((u) => u.id === id)
   function actor(d, id) {
@@ -28,13 +30,18 @@ export function makeCtx(store, { now = () => Date.now(), today = () => todayIso(
   }
   // Runs fn inside an atomic transaction as the given actor, recording one audit event.
   function tx(actorId, action, fn) {
-    return store.transact((d) => {
-      const u = actorId === 'system' ? null : actor(d, actorId)
-      const res = fn(d, u)
-      if (res && res.__audit) { audit(d, u, action, res.__audit); return res.result }
-      audit(d, u, action, { summary: action })
-      return res
-    })
+    try {
+      return store.transact((d) => {
+        syncRoles(d.roles)
+        const u = actorId === 'system' ? null : actor(d, actorId)
+        const res = fn(d, u)
+        if (res && res.__audit) { audit(d, u, action, res.__audit); return res.result }
+        audit(d, u, action, { summary: action })
+        return res
+      })
+    } finally {
+      syncRoles(store.get()?.roles)
+    }
   }
   const done = (result, a) => ({ result, __audit: a })
   return { db, store, now, today, actor, userOf, audit, notify, comm, tx, done }

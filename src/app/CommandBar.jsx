@@ -4,7 +4,7 @@ import { Search, Mic, Sparkles, Building2, ListTodo, Receipt, Megaphone, FileTex
 import { useApi, useDb, useSession, useToday, useRun } from '../store/hooks.js'
 import { parseCommand, draftReminder } from '../domain/nl.js'
 import { visibleEntityIds, canSeeEntity } from '../domain/rbac.js'
-import { obligationRows, visibleTasks, entityName, userName } from '../state/selectors.js'
+import { obligationRows, obligationBucket, visibleTasks, entityName, userName } from '../state/selectors.js'
 import { OB_LABEL } from '../domain/compliance.js'
 import { TASK_STATUS } from '../domain/tasks.js'
 import { DOC_TYPES } from '../data/templates.js'
@@ -15,14 +15,19 @@ import { navFor } from './Shell.jsx'
 
 export function filterObligations(rows, f, today) {
   return rows.filter((r) => {
+    if ((f.status === 'na') !== (r.state === 'na')) return false // not-applicable filings show only when asked for
     if (f.rules?.length && !f.rules.includes(r.ruleCode)) return false
     if (f.categories?.length && !f.categories.includes(r.category)) return false
     if (f.states?.length && !f.states.includes(r.entity?.stateCode)) return false
     if (f.entityId && r.entityId !== f.entityId) return false
     if (f.staffId && r.task?.assigneeId !== f.staffId) return false
     if (f.status === 'pending' && (r.state === 'filed' || r.days > 30)) return false // actionable: overdue or due within 30 days
+    if (f.date && r.due !== f.date) return false
     if (f.status === 'overdue' && !r.overdue) return false
+    if (f.status === 'remaining' && r.state === 'filed') return false // every filing not yet done this year
+    if (f.status === 'filed_late' && !(r.state === 'filed' && r.filedLate)) return false
     if (f.status === 'filed' && r.state !== 'filed') return false
+    if (['soon', 'not_started', 'in_progress'].includes(f.status) && obligationBucket(r) !== f.status) return false
     if (f.status === 'waiting_client' && r.state !== 'waiting_client') return false
     if (f.status === 'review' && r.state !== 'ready_for_review') return false
     if (f.status === 'client_otp' && r.state !== 'client_otp') return false
@@ -50,7 +55,9 @@ function DraftPanel({ parsed, db, user, onDone }) {
   // follow the parse while the user is still typing (entity / tone / channel can change mid-sentence)
   useEffect(() => { setTone(parsed.tone) }, [parsed.tone])
   useEffect(() => { setChannel(parsed.channel === 'auto' ? (c?.whatsappConsent?.given ? 'whatsapp' : 'email') : parsed.channel) }, [parsed.channel, e?.id])
-  useEffect(() => { setText(draftReminder({ entity: e, contact: c, docs: parsed.docs, tone, firmName: db.firm.name, link, deadline, staffName: user.name })) }, [tone, e, c, parsed.docs, db.firm.name, link, deadline, user.name])
+  // compare the document list by content: a data refresh must not overwrite a message being edited
+  const docsKey = JSON.stringify(parsed.docs)
+  useEffect(() => { setText(draftReminder({ entity: e, contact: c, docs: parsed.docs, tone, firmName: db.firm.name, link, deadline, staffName: user.name })) }, [tone, e?.id, c?.id, docsKey, db.firm.name, link, deadline, user.name])
   if (!e) return <div className="empty">I couldn’t tell which client — try including the client name.</div>
   if (!canSeeEntity(db, user, e.id)) return <div className="empty">You don’t have access to {e.tradeName}.</div>
   const send = () => {
@@ -110,7 +117,7 @@ export default function CommandBar({ onClose, voice, setTheme }) {
       if (parsed.filters.entityId) rows = rows.filter((x) => x.entityId === parsed.filters.entityId)
       if (parsed.filters.status === 'overdue') rows = rows.filter((x) => x.dueDate < today)
       if (parsed.filters.status === 'waiting_client') rows = rows.filter((x) => x.status === 'waiting_client')
-      out.push({ group: 'Answer', kind: 'tasks', rows, run: () => go(`/work?${new URLSearchParams(Object.entries({ owner: parsed.filters.staffId, entity: parsed.filters.entityId, status: parsed.filters.status }).filter(([, v]) => v))}`), label: `Open ${rows.length} task(s) in Work` })
+      out.push({ group: 'Answer', kind: 'tasks', rows, run: () => go(`/work?${new URLSearchParams(Object.entries({ owner: parsed.filters.staffId, entity: parsed.filters.entityId, status: parsed.filters.status }).filter(([, v]) => v))}`), label: `Open ${rows.length} task(s) in Tasks Management` })
     } else if (parsed.intent === 'draft') out.push({ group: 'Answer', kind: 'draft' })
     else if (parsed.intent === 'voucher') out.push({ group: 'Action', icon: Receipt, label: `New ${parsed.type.replace('_', ' ')} voucher${parsed.entity ? ` — ${parsed.entity.tradeName}` : ''}`, run: () => go(parsed.entity?.booksEnabled ? `/accounting/${parsed.entity.id}/voucher?type=${parsed.type}` : '/accounting') })
     else if (parsed.intent === 'report') out.push({ group: 'Action', icon: Receipt, label: `Open ${parsed.chips[1].v} — ${parsed.entity.tradeName}`, run: () => go(parsed.entity.booksEnabled ? (['tb', 'pnl', 'bs', 'cf'].includes(parsed.report) ? `/accounting/${parsed.entity.id}/reports?r=${parsed.report}` : `/accounting/${parsed.entity.id}/${parsed.report === 'bank' ? 'banking' : parsed.report}`) : `/clients/${parsed.entity.id}`) })

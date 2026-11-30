@@ -95,7 +95,7 @@ export function Stepper({ steps, current }) {
 }
 
 // Bento grid: tiles can be resized (S/M/L/full) and reordered by drag; layout saved per user & screen.
-const SIZES = ['s3', 's4', 's6', 's8', 's12']
+const SIZES = ['s3', 's4', 's5', 's6', 's7', 's8', 's12']
 export function Bento({ id, tiles, editing }) {
   const key = `caos.bento.${id}`
   const [layout, setLayout] = useState(() => { try { return JSON.parse(localStorage.getItem(key)) || null } catch { return null } })

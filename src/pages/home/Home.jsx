@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { AdminHome } from './ActionCentre.jsx'
+import { AdminHome, ActionList } from './ActionCentre.jsx'
 import { useNavigate } from 'react-router-dom'
 import { LifeBuoy, ShieldCheck, Server } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
@@ -25,6 +25,7 @@ function ReviewerDesk() {
   return (
     <>
       <PageHeader title={`Review desk — ${firstName(user.name)}`} subtitle={`${approvals.length} item(s) need your sign-off. Approvals are maker-checker enforced and audited.`} />
+      <Tile title="Needs your action" className="mb"><ActionList grouped max={6} /></Tile>
       <div className="bento">
         <div className="s7"><Tile title={`Awaiting your approval · ${approvals.length}`}>{approvals.filter((a) => a.kind === 'task').map((a) => <TaskLine key={a.id} task={db.tasks.find((t) => t.id === a.id)} showOwner />)}{approvals.filter((a) => a.kind !== 'task').map((a) => <div key={a.id} className="list-item click" onClick={() => nav(a.link)}><Chip tone="info">{a.kind}</Chip><span className="grow small"><b>{a.title}</b> <span className="muted">· {a.entityId ? entityName(db, a.entityId) : ''} {a.sub}</span></span></div>)}{!approvals.length && <div className="empty">Queue clear</div>}</Tile></div>
         <div className="s5"><Tile title="High-severity ledger flags"><AnomalyList items={anomalies} onOpen={(a) => nav(`/accounting/${a.entityId}/dashboard`)} /></Tile></div>

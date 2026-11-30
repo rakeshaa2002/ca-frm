@@ -34,6 +34,12 @@ export const maxIso = (a, b) => (a > b ? a : b)
 export const inRange = (s, from, to) => (!from || s >= from) && (!to || s <= to)
 
 export const fmtDate = (s) => { if (!s) return '—'; const d = fromIso(s); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}` }
+export const fmtDmy = (v) => {
+  if (!v) return '—'
+  const s = typeof v === 'number' ? isoOfMs(v) : String(v).slice(0, 10)
+  const [y, m, d] = s.split('-')
+  return y && m && d ? `${d}/${m}/${y}` : '—'
+}
 export const fmtShort = (s) => { if (!s) return '—'; const d = fromIso(s); return `${d.getDate()} ${MONTHS[d.getMonth()]}` }
 export const fmtMonth = (key) => { if (!key) return '—'; const [y, m] = key.split('-').map(Number); return `${MONTHS[m - 1]} ${y}` }
 export const fmtMonthShort = (key) => { const [y, m] = key.split('-').map(Number); return `${MONTHS[m - 1]} ${String(y).slice(2)}` }

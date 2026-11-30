@@ -3,6 +3,8 @@
 import { fail } from '../../domain/errors.js'
 import { requirePerm, requireEntity, can } from '../../domain/rbac.js'
 import { isPan, isGstin, isTan, isCin, isLlpin } from '../../lib/validate.js'
+import { CLIENT_CHANNELS, SEND_CHANNELS, channelMessages, unanswered } from '../../domain/comms.js'
+import { containsPii } from '../../domain/chatbot.js'
 import { uid } from '../../lib/rng.js'
 import { SERVICES } from '../../data/templates.js'
 import { coversCategory } from '../../data/seed/entities.js'
@@ -52,6 +54,7 @@ export function clientsApi(ctx) {
         const g = createEngagement(d, e, service, { fee: amount || SERVICES[service].fee, team: defaultTeam(service), partnerId: e.partnerId, now: now() })
         if (billingTerms) g.billingTerms = billingTerms
         if (notes) g.notes = notes
+        if (e.status === 'former') { e.status = 'active'; delete e.leftOn; delete e.leftReason }
         const gen = generateForEntity(d, e, { today: today(), now: now(), coversCategory })
         for (const t of gen.tasks) notify(d, t.assigneeId, { type: 'task', title: `New task: ${t.title}`, body: e.tradeName, link: `/work/task/${t.id}` })
         return done({ engagementId: g.id, tasks: gen.tasks.length }, { target: { type: 'engagement', id: g.id, label: g.name }, entityId, summary: `Engagement added: ${g.name} for ${e.tradeName} — ₹${g.fee.toLocaleString('en-IN')} ${g.frequency}; ${gen.tasks.length} task(s) generated` })
@@ -69,6 +72,7 @@ export function clientsApi(ctx) {
         g.status = 'ended'; g.end = end; g.endReason = reason.trim()
         // keep history; future obligations of an ended service no longer generate tasks
         const e = ent(d, g.entityId); e.services = e.services.filter((s) => s !== g.service || d.engagements.some((x) => x.id !== g.id && x.entityId === e.id && x.service === s && x.status === 'active'))
+        if (!d.engagements.some((x) => x.entityId === e.id && x.status === 'active')) { e.status = 'former'; e.leftOn = end; e.leftReason = reason.trim() }
         return done({ openTasks: open.length }, { target: { type: 'engagement', id: g.id, label: g.name }, entityId: g.entityId, summary: `Engagement ended: ${g.name} (${reason.trim()}) — ${open.length} open task(s) left for the team to close or archive`, before: { status: 'active' }, after: { status: 'ended', end } })
       })
     },
@@ -127,13 +131,28 @@ export function clientsApi(ctx) {
     },
     sendMessage(actorId, { entityId, channel, body, subject = '', taskId = null }) {
       return tx(actorId, 'comm.send', (d, u) => {
+        requirePerm(u, 'comms.view', 'send messages to clients')
         requireEntity(d, u, entityId)
+        if (!SEND_CHANNELS.includes(channel)) fail('VALIDATION', 'Choose WhatsApp, email, the portal or an internal note')
         if (!body?.trim()) fail('VALIDATION', 'Message is empty')
+        if (containsPii(`${subject} ${body}`)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in messages or notes')
         const e = ent(d, entityId)
         const c = e.contacts?.[0]
         if (channel === 'whatsapp' && !c?.whatsappConsent?.given) fail('CONSENT', `${c?.name || 'Client'} has not consented to WhatsApp (or opted out) — use email or the portal`)
-        const m = comm(d, { entityId, taskId, channel, from: u.id, body: body.trim(), subject, status: 'sent' })
-        return done(m.id, { target: { type: 'client', id: entityId }, entityId, summary: `${channel} message sent to ${e.tradeName}` })
+        const m = comm(d, { entityId, taskId, channel, from: u.id, body: body.trim(), subject, status: channel === 'note' ? 'logged' : 'sent' })
+        return done(m.id, { target: { type: 'client', id: entityId }, entityId, summary: channel === 'note' ? `Internal note added for ${e.tradeName}` : `${channel} message sent to ${e.tradeName}` })
+      })
+    },
+    // The client's last messages on a channel need no answer (e.g. "Thanks").
+    noReplyNeeded(actorId, entityId, channel) {
+      return tx(actorId, 'comm.no_reply', (d, u) => {
+        requirePerm(u, 'comms.view', 'manage client messages')
+        requireEntity(d, u, entityId)
+        if (!CLIENT_CHANNELS.includes(channel)) fail('VALIDATION', 'Choose a client channel')
+        const waiting = unanswered(channelMessages(d, entityId, channel))
+        if (!waiting.length) fail('INVALID_TRANSITION', 'Nothing here is waiting for a reply')
+        for (const m of waiting) m.noReply = { by: u.id, at: now() }
+        return done(waiting.length, { target: { type: 'client', id: entityId }, entityId, summary: `${waiting.length} ${channel} message(s) from ${ent(d, entityId).tradeName} marked as needing no reply` })
       })
     },
     setConsent(actorId, entityId, { whatsapp }) {

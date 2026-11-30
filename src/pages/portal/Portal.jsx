@@ -12,6 +12,7 @@ import { REQ_STATUS } from '../../domain/documents.js'
 import { sha256Hex } from '../../lib/csv.js'
 import { inr, inrP, firstName } from '../../lib/format.js'
 import { fmtShort, timeAgo, monthEnd } from '../../lib/dates.js'
+import { QUERY_CATEGORIES, queryNo } from '../../domain/queries.js'
 
 const KEY = 'caos.portal'
 const readSess = () => { try { return JSON.parse(sessionStorage.getItem(KEY)) } catch { return null } }
@@ -22,16 +23,42 @@ function OtpInput({ value, onChange, onDone }) {
   return <div className="otp">{digits.map((d, i) => <input key={i} ref={(el) => (refs.current[i] = el)} inputMode="numeric" maxLength={1} aria-label={`Digit ${i + 1}`} value={d.trim()} onChange={(e) => { const v = e.target.value.replace(/\D/g, '').slice(-1); const arr = value.padEnd(6, ' ').split(''); arr[i] = v || ' '; const next = arr.join('').replace(/\s+$/, ''); onChange(next); if (v && i < 5) refs.current[i + 1]?.focus(); if (next.replace(/\s/g, '').length === 6) onDone?.(next) }} onKeyDown={(e) => { if (e.key === 'Backspace' && !d.trim() && i > 0) refs.current[i - 1]?.focus() }} onPaste={(e) => { const t = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); if (t) { e.preventDefault(); onChange(t); if (t.length === 6) onDone?.(t) } }} />)}</div>
 }
 
+const needsClient = (q) => q.fromFirm && q.status === 'answered' // we asked, and they have not answered yet
+function ClientQuery({ q, capi }) {
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const send = () => { try { capi.practice.replyQuery(q.id, { text }); setText(''); toast('Reply sent', 'ok') } catch (e) { toast(e.message, 'bad') } }
+  const [label, tone] = needsClient(q) ? ['Needs your reply', 'warn'] : q.status === 'closed' ? ['Resolved', 'ok'] : q.status === 'answered' ? ['Answered', 'info'] : ['With your CA', 'neutral']
+  return (
+    <div className="col gap-s" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+      <div className="row sb small"><span className="grow"><b>{q.subject}</b><span className="tiny muted" style={{ display: 'block' }}>{queryNo(q)} · {q.category || 'Other'}{q.fromFirm ? ' · asked by your CA' : ''}</span></span><Chip tone={tone}>{label}</Chip></div>
+      {q.body && <div className="small">{q.body}</div>}
+      {q.replies.filter((r) => !r.internal).map((r, i) => <div key={i} className="small"><b>{r.client ? 'You' : 'Your CA'}:</b> {r.text}</div>)}
+      {q.status === 'answered' && <div className="row"><input className="input" aria-label={`Reply to ${q.subject}`} placeholder="Type your reply…" value={text} onChange={(e) => setText(e.target.value)} /><Button disabled={!text.trim()} onClick={send}>Reply</Button></div>}
+    </div>
+  )
+}
+
 function QueryBox({ entity, capi, queries }) {
   const toast = useToast()
-  const [q, setQ] = useState({ subject: '', body: '' })
+  const blank = { subject: '', body: '', category: 'Other' }
+  const [q, setQ] = useState(blank); const [all, setAll] = useState(false)
+  const list = [...queries].sort((a, b) => needsClient(b) - needsClient(a))
+  const least = Math.max(5, list.filter(needsClient).length) // every question waiting for the client is always shown
+  const send = () => { try { capi.practice.raiseQuery(entity.id, { subject: q.subject, body: q.body, category: q.category }); setQ(blank); toast('Question sent. We will reply soon', 'ok') } catch (e) { toast(e.message, 'bad') } }
   return (
-    <div className="tile"><div className="tile-b col gap-s"><b>Ask a question</b><div className="tiny faint">Tracked with a response time — you will see the reply here.</div>
-      <input className="input" placeholder="Subject" value={q.subject} onChange={(e) => setQ({ ...q, subject: e.target.value })} />
-      <textarea className="textarea" rows={2} placeholder="Details (optional)" value={q.body} onChange={(e) => setQ({ ...q, body: e.target.value })} />
-      <Button variant="primary" disabled={!q.subject.trim()} onClick={() => { try { capi.practice.raiseQuery(entity.id, { subject: q.subject, body: q.body, priority: 'normal', channel: 'portal' }); setQ({ subject: '', body: '' }); toast('Question sent — we will reply soon', 'ok') } catch (e) { toast(e.message, 'bad') } }}>Send question</Button>
-      {queries.slice(0, 5).map((x) => <div key={x.id} className="row sb small" style={{ borderTop: '1px solid var(--line)', paddingTop: 6 }}><span className="grow">{x.subject}{x.replies.filter((r) => !r.internal && !r.client).slice(-1).map((r, i) => <div key={i} className="tiny muted">Reply: {r.text}</div>)}</span><Chip tone={x.status === 'closed' ? 'ok' : x.status === 'answered' ? 'info' : 'warn'}>{x.status}</Chip></div>)}
-    </div></div>
+    <>
+      {list.length > 0 && <div className="tile"><div className="tile-b col gap-s"><b>Your questions</b>
+        {(all ? list : list.slice(0, least)).map((x) => <ClientQuery key={x.id} q={x} capi={capi} />)}
+        {!all && list.length > least && <Button size="sm" onClick={() => setAll(true)}>Show all {list.length}</Button>}
+      </div></div>}
+      <div className="tile"><div className="tile-b col gap-s"><b>Ask a question</b><div className="tiny faint">You will see the reply here.</div>
+        <select className="select" aria-label="Topic" value={q.category} onChange={(e) => setQ({ ...q, category: e.target.value })}>{QUERY_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+        <input className="input" placeholder="Subject" value={q.subject} onChange={(e) => setQ({ ...q, subject: e.target.value })} />
+        <textarea className="textarea" rows={2} placeholder="Details (optional)" value={q.body} onChange={(e) => setQ({ ...q, body: e.target.value })} />
+        <Button variant="primary" disabled={!q.subject.trim()} onClick={send}>Send question</Button>
+      </div></div>
+    </>
   )
 }
 
@@ -127,7 +154,7 @@ export default function Portal() {
   const summaryFor = (t) => { const ob = db.obligations.find((o) => o.id === t.obligationId); const k = ob?.period?.key; if (!db.books.settings[entity.id] || !/^\d{4}-\d{2}$/.test(k || '')) return null; return gstSummary(db.books, entity.id, { from: `${k}-01`, to: monthEnd(`${k}-01`) }) }
   const letters = (db.engagementLetters || []).filter((l) => l.entityId === entity.id && l.status === 'sent')
   const myQueries = (db.queries || []).filter((q) => q.entityId === entity.id).sort((a, b) => b.createdAt - a.createdAt)
-  const NAV = [['home', 'Home', Home], ['upload', 'Upload', Upload, open.length], ['approve', 'Approve', CheckCircle2, approvals.length + extras.length + letters.length], ['pay', 'Pay', CreditCard, due.length], ['messages', 'Messages', MessageSquare]]
+  const NAV = [['home', 'Home', Home], ['upload', 'Upload', Upload, open.length], ['approve', 'Approve', CheckCircle2, approvals.length + extras.length + letters.length], ['pay', 'Pay', CreditCard, due.length], ['messages', 'Messages', MessageSquare, myQueries.filter(needsClient).length]]
   return (
     <div className="portal">
       <div className="portal-top"><span className="logo">{db.firm.initials}</span><div className="grow"><b className="small">{entity.tradeName}</b><div className="tiny faint">{db.firm.name}</div></div><button className="icon-btn" onClick={logout} aria-label="Sign out"><LogOut size={16} /></button></div>

@@ -1,33 +1,35 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
+import { lazyPage } from './lazyPage.js'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { CheckCircle2, AlertTriangle, Info, XCircle } from 'lucide-react'
 import { SessionCtx, ToastCtx, useSessionState, useDb } from '../store/hooks.js'
 import Shell from './Shell.jsx'
 import Login from './Login.jsx'
 
-const Home = lazy(() => import('../pages/home/Home.jsx'))
-const Leads = lazy(() => import('../pages/leads/Leads.jsx'))
-const LeadDetail = lazy(() => import('../pages/leads/LeadDetail.jsx'))
-const Clients = lazy(() => import('../pages/clients/Clients.jsx'))
-const ClientProfile = lazy(() => import('../pages/clients/ClientProfile.jsx'))
-const Onboard = lazy(() => import('../pages/clients/Onboard.jsx'))
-const Work = lazy(() => import('../pages/work/Work.jsx'))
-const FocusMode = lazy(() => import('../pages/work/FocusMode.jsx'))
-const Compliance = lazy(() => import('../pages/compliance/Compliance.jsx'))
-const AuditFile = lazy(() => import('../pages/compliance/Audit.jsx').then((m) => ({ default: m.AuditFile })))
-const Comms = lazy(() => import('../pages/comms/Comms.jsx'))
-const Knowledge = lazy(() => import('../pages/knowledge/Knowledge.jsx'))
-const ActionCentre = lazy(() => import('../pages/home/ActionCentre.jsx'))
-const ItrRecord = lazy(() => import('../pages/compliance/Tax.jsx').then((m) => ({ default: m.ItrRecord })))
-const AccountingHome = lazy(() => import('../pages/accounting/AccountingHome.jsx'))
-const Books = lazy(() => import('../pages/accounting/Books.jsx'))
-const Documents = lazy(() => import('../pages/documents/Documents.jsx'))
-const Billing = lazy(() => import('../pages/billing/Billing.jsx'))
-const People = lazy(() => import('../pages/people/People.jsx'))
-const Reports = lazy(() => import('../pages/reports/Reports.jsx'))
-const Settings = lazy(() => import('../pages/settings/Settings.jsx'))
-const Site = lazy(() => import('../pages/site/Site.jsx'))
-const Portal = lazy(() => import('../pages/portal/Portal.jsx'))
+const Home = lazyPage(() => import('../pages/home/Home.jsx'))
+const Leads = lazyPage(() => import('../pages/leads/Leads.jsx'))
+const LeadDetail = lazyPage(() => import('../pages/leads/LeadDetail.jsx'))
+const Clients = lazyPage(() => import('../pages/clients/Clients.jsx'))
+const ClientProfile = lazyPage(() => import('../pages/clients/ClientProfile.jsx'))
+const Onboard = lazyPage(() => import('../pages/clients/Onboard.jsx'))
+const Work = lazyPage(() => import('../pages/work/Work.jsx'))
+const FocusMode = lazyPage(() => import('../pages/work/FocusMode.jsx'))
+const Compliance = lazyPage(() => import('../pages/compliance/Compliance.jsx'))
+const AuditFile = lazyPage(() => import('../pages/compliance/Audit.jsx').then((m) => ({ default: m.AuditFile })))
+const Comms = lazyPage(() => import('../pages/comms/Comms.jsx'))
+const Knowledge = lazyPage(() => import('../pages/knowledge/Knowledge.jsx'))
+const ItrRecord = lazyPage(() => import('../pages/compliance/Tax.jsx').then((m) => ({ default: m.ItrRecord })))
+const AccountingHome = lazyPage(() => import('../pages/accounting/AccountingHome.jsx'))
+const Books = lazyPage(() => import('../pages/accounting/Books.jsx'))
+const Documents = lazyPage(() => import('../pages/documents/Documents.jsx'))
+const Agreements = lazyPage(() => import('../pages/agreements/Agreements.jsx'))
+const Queries = lazyPage(() => import('../pages/queries/Queries.jsx'))
+const Billing = lazyPage(() => import('../pages/billing/Billing.jsx'))
+const People = lazyPage(() => import('../pages/people/People.jsx'))
+const Reports = lazyPage(() => import('../pages/reports/Reports.jsx'))
+const Settings = lazyPage(() => import('../pages/settings/Settings.jsx'))
+const Site = lazyPage(() => import('../pages/site/Site.jsx'))
+const Portal = lazyPage(() => import('../pages/portal/Portal.jsx'))
 
 const ICON = { ok: CheckCircle2, bad: XCircle, warn: AlertTriangle, info: Info }
 const Loading = () => <div className="empty">Loading…</div>
@@ -71,11 +73,13 @@ export default function App() {
               <Route path="compliance/itr/:id" element={<ItrRecord />} />
               <Route path="comms" element={<Comms />} />
               <Route path="knowledge" element={<Knowledge />} />
-              <Route path="action-centre" element={<ActionCentre />} />
+              <Route path="action-centre" element={<Navigate to="/" replace />} />
               <Route path="accounting" element={<AccountingHome />} />
               <Route path="accounting/:eid/*" element={<Books />} />
               <Route path="documents" element={<Documents />} />
               <Route path="billing" element={<Billing />} />
+              <Route path="agreements" element={<Agreements />} />
+              <Route path="queries" element={<Queries />} />
               <Route path="people/*" element={<People />} />
               <Route path="reports" element={<Reports />} />
               <Route path="settings/*" element={<Settings />} />

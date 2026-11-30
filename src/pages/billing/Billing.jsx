@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Plus, Send, Wallet, Ban, BellRing, CheckCircle2, XCircle, FilePlus2, Trash2 } from 'lucide-react'
+import { Plus, Wallet, BellRing, CheckCircle2, XCircle, FilePlus2, Trash2 } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { PageHeader, Tile, Chip, Button, Tabs, Modal, Field, Confirm, Updated, Empty, FilterChips } from '../../components/ui.jsx'
+import { PageHeader, Tile, Chip, Button, Tabs, Modal, Field, Confirm, Empty } from '../../components/ui.jsx'
 import { StackBar } from '../../components/viz.jsx'
-import { invoiceBalance, invoiceState, INV_STATE, EXTRA_STATUS, extraAmount, invoiceTotals } from '../../domain/billing.js'
-import { can } from '../../domain/rbac.js'
+import { invoiceBalance, EXTRA_STATUS, extraAmount, invoiceTotals } from '../../domain/billing.js'
+import { can, visibleEntityIds } from '../../domain/rbac.js'
+import Invoices from './Invoices.jsx'
 import { receivables, leakage, entityName, userName } from '../../state/selectors.js'
 import { inr, inrShort } from '../../lib/format.js'
 import { fmtShort, addDays, diffDays } from '../../lib/dates.js'
@@ -14,11 +15,13 @@ function NewInvoice({ onClose, preset }) {
   const { db } = useDb(); const api = useApi(); const run = useRun(); const today = useToday()
   const [entityId, setEntityId] = useState(preset?.entityId || db.entities[0].id)
   const [lines, setLines] = useState(preset?.lines || [{ desc: '', amount: '' }])
+  const [period, setPeriod] = useState('')
   const e = db.entities.find((x) => x.id === entityId)
   const t = invoiceTotals(lines.map((l) => ({ amount: Number(l.amount) || 0 })), db.firm.stateCode, e.stateCode)
   return (
-    <Modal title="New invoice (draft)" size="wide" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => { if (run(() => api.billing.createInvoice({ entityId, lines, date: today, dueDate: addDays(today, 15) }), 'Draft created — approve to send')) onClose() }}>Save draft</Button></>}>
-      <Field label="Client"><select className="select" value={entityId} onChange={(ev) => setEntityId(ev.target.value)}>{db.entities.map((x) => <option key={x.id} value={x.id}>{x.tradeName}</option>)}</select></Field>
+    <Modal title="New invoice (draft)" size="wide" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => { if (run(() => api.billing.createInvoice({ entityId, lines, period, date: today, dueDate: addDays(today, 15) }), 'Draft created — approve to send')) onClose() }}>Save draft</Button></>}>
+      <div className="form-grid"><Field label="Client"><select className="select" value={entityId} onChange={(ev) => setEntityId(ev.target.value)}>{db.entities.map((x) => <option key={x.id} value={x.id}>{x.tradeName}</option>)}</select></Field>
+        <Field label="Period" hint="optional"><input className="input" maxLength={40} value={period} onChange={(ev) => setPeriod(ev.target.value)} placeholder="e.g. Nov 2026 or Q3 FY 2026-27" /></Field></div>
       <table className="table vgrid mt"><thead><tr><th>Description</th><th className="amt" style={{ width: 160 }}>Amount (₹)</th><th /></tr></thead><tbody>{lines.map((l, i) => <tr key={i}><td><input className="input" value={l.desc} onChange={(ev) => setLines(lines.map((x, k) => (k === i ? { ...x, desc: ev.target.value } : x)))} /></td><td><input className="input num right" value={l.amount} onChange={(ev) => setLines(lines.map((x, k) => (k === i ? { ...x, amount: ev.target.value } : x)))} /></td><td><button className="icon-btn sm" onClick={() => setLines(lines.filter((_, k) => k !== i))} disabled={lines.length < 2}><Trash2 size={13} /></button></td></tr>)}</tbody></table>
       <Button size="sm" icon={Plus} className="mt-s" onClick={() => setLines([...lines, { desc: '', amount: '' }])}>Line</Button>
       <div className="col gap-s mt small" style={{ alignItems: 'flex-end' }}><span>Taxable {inr(t.taxable, { dec: 2 })}</span><span>{t.intra ? `CGST ${inr(t.cgst, { dec: 2 })} + SGST ${inr(t.sgst, { dec: 2 })}` : `IGST ${inr(t.igst, { dec: 2 })}`} (SAC 9982 @ 18%)</span><b>Total {inr(t.total, { dec: 2 })}</b></div>
@@ -48,29 +51,23 @@ function ClientApproval({ x, onClose }) {
 export default function Billing() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate(); const api = useApi(); const run = useRun()
   const [sp, setSp] = useSearchParams()
-  const tab = sp.get('tab') || 'invoices'; const status = sp.get('status') || ''
+  // Invoices and money need billing access. Other staff come here only for the extra work of their own clients.
+  const finance = can(user, 'billing.view')
+  const extraOnly = !finance && ['extrawork.log', 'extrawork.approve', 'extrawork.view'].some((p) => can(user, p))
+  const TABS = finance ? ['invoices', 'receivables', 'extra', 'leakage', 'scope'] : extraOnly ? ['extra'] : []
+  const tab = TABS.includes(sp.get('tab')) ? sp.get('tab') : TABS[0]
+  const ids = visibleEntityIds(db, user)
+  const extras = db.extraWork.filter((x) => ids.has(x.entityId))
   const [creating, setCreating] = useState(null); const [paying, setPaying] = useState(null); const [voiding, setVoiding] = useState(null); const [clientOk, setClientOk] = useState(null); const [log, setLog] = useState(false)
   const rec = useMemo(() => receivables(db, today), [db, today]); const leak = useMemo(() => leakage(db, today), [db, today])
   const manage = can(user, 'billing.manage')
-  const inv = db.invoices.filter((v) => !status || invoiceState(v, today) === status).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (a.status === 'draft' ? -1 : 1))
   const setTab = (t) => setSp({ tab: t })
+  if (!tab) return <Empty title="Not available for your role" />
   return (
     <>
       <PageHeader title="Billing" subtitle="The firm’s own invoices and collections — posted to the firm’s books, never a client’s." actions={<>{can(user, 'extrawork.log') && <Button icon={FilePlus2} onClick={() => setLog(true)}>Log extra work</Button>}{manage && <Button variant="primary" icon={Plus} onClick={() => setCreating({})}>New invoice</Button>}</>} />
-      <div className="grid g4 mb">
-        {[['Outstanding', inrShort(rec.total), 'receivables'], ['Overdue', inrShort(rec.overdue), 'receivables'], ['Unbilled (approved extra work)', inr(db.extraWork.filter((x) => x.status === 'billable').reduce((s, x) => s + extraAmount(x), 0)), 'extra'], ['Revenue leakage', inrShort(leak.total), 'leakage']].map(([l, v, t]) => <button key={l} className="kpi" onClick={() => setTab(t)}><span className="v">{v}</span><span className="l">{l}</span></button>)}
-      </div>
-      <Tabs value={tab} onChange={setTab} tabs={[['invoices', 'Invoices', db.invoices.length], ['receivables', 'Receivables'], ['extra', 'Extra work', db.extraWork.filter((x) => !['invoiced', 'rejected', 'in_scope'].includes(x.status)).length], ['leakage', 'Revenue leakage'], ['scope', 'Engagements & scope']]} />
-      {tab === 'invoices' && (
-        <Tile pad={false}>
-          <div className="row wrap" style={{ padding: 12 }}>{['', 'draft', 'sent', 'partially_paid', 'overdue', 'paid', 'void'].map((s) => <button key={s} className={`chip ${status === s ? 't-accent' : 't-neutral'}`} style={{ border: 0 }} onClick={() => setSp(s ? { tab, status: s } : { tab })}>{s ? INV_STATE[s][0] : 'All'}</button>)}<span className="grow" /><Updated /></div>
-          <div className="table-wrap" style={{ maxHeight: '62vh', overflowY: 'auto' }}><table className="table dense"><thead><tr><th>Invoice</th><th>Client</th><th>For</th><th className="amt">Total</th><th className="amt">Balance</th><th>Status</th><th>Due</th><th /></tr></thead>
-            <tbody>{inv.map((v) => { const s = invoiceState(v, today); const bal = invoiceBalance(v); return (
-              <tr key={v.id}><td className="mono">{v.number || 'DRAFT'}<div className="tiny faint">{fmtShort(v.date)}</div></td><td className="small">{entityName(db, v.entityId)}</td><td className="small ellipsis" style={{ maxWidth: 280 }}>{v.lines[0]?.desc}{v.lines.length > 1 ? ` +${v.lines.length - 1}` : ''}{v.extraWorkIds?.length ? <Chip tone="violet">extra work</Chip> : null}</td>
-                <td className="amt">{inr(v.total, { dec: 2 })}</td><td className="amt">{s === 'void' ? '—' : inr(bal, { dec: 2 })}</td><td><Chip tone={INV_STATE[s][1]} dot>{INV_STATE[s][0]}</Chip></td><td className="small" style={{ color: s === 'overdue' ? 'var(--bad)' : undefined }}>{fmtShort(v.dueDate)}</td>
-                <td className="nowrap">{manage && (v.status === 'draft' ? <><Button size="xs" variant="primary" icon={Send} onClick={() => run(() => api.billing.approveInvoice(v.id), (n) => `Invoice ${n} sent and posted to firm books`)}>Approve & send</Button><Button size="xs" icon={Ban} onClick={() => setVoiding(v)} /></> : v.status === 'sent' && bal > 0.5 ? <><Button size="xs" icon={Wallet} onClick={() => setPaying(v)}>Payment</Button><Button size="xs" icon={BellRing} onClick={() => run(() => api.billing.sendReminder(v.id), 'Reminder sent')} /></> : null)}</td></tr>) })}</tbody></table></div>
-        </Tile>
-      )}
+      <Tabs value={tab} onChange={setTab} tabs={[['invoices', 'Invoices & payments'], ['receivables', 'Receivables'], ['extra', 'Extra work', extras.filter((x) => !['invoiced', 'rejected', 'in_scope'].includes(x.status)).length], ['leakage', 'Revenue leakage'], ['scope', 'Engagements & scope']].filter(([k]) => TABS.includes(k))} />
+      {tab === 'invoices' && <Invoices manage={manage} onPay={setPaying} onVoid={setVoiding} />}
       {tab === 'receivables' && (
         <div className="col gap-l">
           <Tile title={`Outstanding ${inr(rec.total)} · overdue ${inr(rec.overdue)}`}><StackBar parts={[{ label: 'Not due', value: rec.buckets[0], tone: 'ok' }, { label: '1–30 d overdue', value: rec.buckets[1], tone: 'warn' }, { label: '31–60 d', value: rec.buckets[2], tone: 'risk' }, { label: '60+ d', value: rec.buckets[3], tone: 'bad' }]} /><div className="row sb tiny faint mt-s"><span>Not due {inrShort(rec.buckets[0])}</span><span>1–30 d {inrShort(rec.buckets[1])}</span><span>31–60 d {inrShort(rec.buckets[2])}</span><span>60+ d {inrShort(rec.buckets[3])}</span></div></Tile>
@@ -81,7 +78,7 @@ export default function Billing() {
         <Tile pad={false}>
           <p className="small muted" style={{ padding: '12px 14px 0' }}>Flow: staff log → manager review → scope check → client approval (portal/evidence) → billable → draft invoice. Unapproved work can never be invoiced.</p>
           <table className="table"><thead><tr><th>Work</th><th>Client</th><th>Logged by</th><th className="amt">Value</th><th>Status</th><th /></tr></thead>
-            <tbody>{db.extraWork.map((x) => <tr key={x.id}><td className="small"><b>{x.description}</b><div className="tiny faint">{x.hours} h × {inr(x.rate)} · {fmtShort(x.date)}{x.reviewNote ? ` · ${x.reviewNote}` : ''}</div></td><td className="small">{entityName(db, x.entityId)}</td><td className="small">{userName(db, x.loggedBy)}</td><td className="amt">{inr(extraAmount(x))}</td><td><Chip tone={EXTRA_STATUS[x.status].tone} dot>{EXTRA_STATUS[x.status].label}</Chip></td>
+            <tbody>{extras.map((x) => <tr key={x.id}><td className="small"><b>{x.description}</b><div className="tiny faint">{x.hours} h × {inr(x.rate)} · {fmtShort(x.date)}{x.reviewNote ? ` · ${x.reviewNote}` : ''}</div></td><td className="small">{entityName(db, x.entityId)}</td><td className="small">{userName(db, x.loggedBy)}</td><td className="amt">{inr(extraAmount(x))}</td><td><Chip tone={EXTRA_STATUS[x.status].tone} dot>{EXTRA_STATUS[x.status].label}</Chip></td>
               <td className="nowrap">
                 {x.status === 'logged' && can(user, 'extrawork.approve') && x.loggedBy !== user.id && <><Button size="xs" variant="primary" icon={CheckCircle2} onClick={() => run(() => api.billing.reviewExtra(x.id, { approve: true, outOfScope: true }), 'Approved — client approval requested via portal')}>Out of scope</Button><Button size="xs" onClick={() => run(() => api.billing.reviewExtra(x.id, { approve: true, outOfScope: false, note: 'Within engagement scope' }), 'Marked in scope')}>In scope</Button><Button size="xs" icon={XCircle} onClick={() => run(() => api.billing.reviewExtra(x.id, { approve: false, note: 'Not chargeable' }), 'Rejected')} /></>}
                 {x.status === 'client_approval' && can(user, 'extrawork.approve') && <Button size="xs" onClick={() => setClientOk(x)}>Record client approval</Button>}
@@ -110,7 +107,8 @@ export default function Billing() {
 }
 export function LogExtra({ onClose, entityId }) {
   const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun(); const today = useToday()
-  const ents = db.entities.filter((e) => !entityId || e.id === entityId)
+  const ids = visibleEntityIds(db, user)
+  const ents = db.entities.filter((e) => ids.has(e.id) && (!entityId || e.id === entityId))
   const [f, setF] = useState({ entityId: entityId || ents[0]?.id, description: '', hours: 2, rate: 1500, date: today })
   return (
     <Modal title="Log extra (out-of-scope) work" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => { if (run(() => api.billing.logExtra(f), 'Logged — your manager will review it')) onClose() }}>Log</Button></>}>

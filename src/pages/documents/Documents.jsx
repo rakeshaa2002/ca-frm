@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { BellRing, FileText, Plus, ShieldAlert, ShieldCheck, Clock, Link2, Check, X, MessageCircle, Mail, Globe, Siren, Search } from 'lucide-react'
+import { BellRing, FileText, Plus, ShieldAlert, ShieldCheck, Clock, Link2, Check, X, MessageCircle, Mail, Globe } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday, api as rawApi } from '../../store/hooks.js'
-import { PageHeader, Tile, Chip, Button, Tabs, Seg, Modal, Drawer, Field, Empty, Updated, FilterChips } from '../../components/ui.jsx'
+import { PageHeader, Tile, Chip, Button, Tabs, Seg, Modal, Drawer, Field, Empty, Updated } from '../../components/ui.jsx'
 import { visibleEntityIds, can } from '../../domain/rbac.js'
-import { REQ_STATUS, OPEN_REQ, FOLDERS, SENSITIVITY, nextNudge } from '../../domain/documents.js'
+import { REQ_STATUS, OPEN_REQ, SENSITIVITY, CATEGORIES, DOC_STATUS, docStatus, folderList, nextNudge } from '../../domain/documents.js'
 import { DOC_TYPES } from '../../data/templates.js'
 import { userName } from '../../state/selectors.js'
-import { fmtDate, fmtShort, fmtDateTime, diffDays, addDays } from '../../lib/dates.js'
+import { fmtShort, fmtDateTime, diffDays, addDays } from '../../lib/dates.js'
+import Library, { ExpiryText } from './Library.jsx'
+import UploadModal from './UploadModal.jsx'
 
 const CH_ICON = { portal: Globe, whatsapp: MessageCircle, email: Mail }
 
@@ -43,14 +45,34 @@ function RequestModal({ entities, onClose, preset }) {
   )
 }
 
-function DocDrawer({ doc, onClose }) {
-  const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun()
+function DocDrawer({ doc, onClose, onReject }) {
+  const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun(); const today = useToday()
   const [link, setLink] = useState(null)
   const e = db.entities.find((x) => x.id === doc.entityId)
   const last = doc.versions.at(-1)
+  const rq = doc.requestId ? db.docRequests.find((r) => r.id === doc.requestId) : null
+  const status = docStatus(doc, rq)
+  const reviewer = can(user, 'documents.review')
+  const mine = last.byType === 'staff' && last.by === user.id
+  const organise = (patch) => run(() => api.docs.organise(doc.id, patch), 'Saved')
   return (
     <Drawer title={doc.title} subtitle={`${e?.tradeName} · ${doc.folder}${doc.period ? ` · ${doc.period}` : ''}`} onClose={onClose} footer={<><Button icon={Link2} disabled={last.scan !== 'clean'} onClick={() => { const r = run(() => api.docs.downloadLink(doc.id)); if (r) setLink(r) }}>Signed download link</Button></>}>
-      <div className="row wrap gap-s mb"><Chip tone={doc.sensitivity === 'restricted' ? 'bad' : doc.sensitivity === 'confidential' ? 'warn' : 'neutral'} dot>{SENSITIVITY[doc.sensitivity]}</Chip><Chip>Retain {doc.retentionYears} years</Chip>{doc.docType && <Chip tone="info">{DOC_TYPES[doc.docType] || doc.docType}</Chip>}{doc.taskId && <Chip tone="accent">Linked to task</Chip>}</div>
+      <div className="row wrap gap-s mb"><Chip tone={DOC_STATUS[status].tone} dot>{DOC_STATUS[status].label}</Chip><Chip tone={doc.sensitivity === 'restricted' ? 'bad' : doc.sensitivity === 'confidential' ? 'warn' : 'neutral'} dot>{SENSITIVITY[doc.sensitivity]}</Chip><Chip>Retain {doc.retentionYears} years</Chip><Chip tone="info">{doc.category}</Chip>{doc.taskId && <Chip tone="accent">Linked to task</Chip>}</div>
+      {status === 'verified' && <div className="small muted mb">Verified by {userName(db, doc.verified.by)} · {fmtDateTime(doc.verified.at)}</div>}
+      {status === 'scanning' && <div className="callout row sb mb small"><span>The virus scan has not finished.</span><Button size="sm" onClick={() => run(() => rawApi.docs.finishScan(doc.id, last.v), (v) => (v === 'clean' ? 'Scan clean' : 'File blocked by the virus scan'))}>Check now</Button></div>}
+      {status === 'pending' && reviewer && <div className="callout row wrap sb mb small">
+        <span className="grow">{mine ? 'You uploaded this file, so someone else must verify it.' : 'Check the file, then record the result.'}</span>
+        {!mine && (rq?.status === 'uploaded'
+          ? <span className="row gap-s"><Button size="sm" variant="primary" icon={Check} onClick={() => run(() => api.docs.review(rq.id, { accept: true }), 'Accepted and verified')}>Accept</Button><Button size="sm" icon={X} onClick={() => onReject(rq)}>Reject</Button></span>
+          : <Button size="sm" variant="primary" icon={ShieldCheck} onClick={() => run(() => api.docs.verify(doc.id), 'Verified')}>Mark verified</Button>)}
+      </div>}
+      {reviewer && <div className="form-grid mb">
+        <Field label="Folder"><select className="select" value={doc.folder} onChange={(ev) => organise({ folder: ev.target.value })}>{folderList(db).map((x) => <option key={x}>{x}</option>)}</select></Field>
+        <Field label="Category"><select className="select" value={doc.category} onChange={(ev) => organise({ category: ev.target.value })}>{CATEGORIES.map((x) => <option key={x}>{x}</option>)}</select></Field>
+        <Field label="Period"><input className="input" maxLength={40} defaultValue={doc.period} onBlur={(ev) => ev.target.value.trim() !== doc.period && organise({ period: ev.target.value })} placeholder="e.g. Oct 2026" /></Field>
+        <Field label="Expiry date"><input type="date" className="input" defaultValue={doc.expiresOn || ''} onBlur={(ev) => ev.target.value !== (doc.expiresOn || '') && run(() => api.docs.setExpiry(doc.id, ev.target.value), 'Expiry updated')} /></Field>
+      </div>}
+      {!reviewer && doc.expiresOn && <div className="row gap-s small mb"><span className="muted">Expiry</span><ExpiryText date={doc.expiresOn} today={today} /></div>}
       {link && <div className="callout mb small">Link valid for {link.expiresInSec / 60} minutes (issuance logged):<div className="mono tiny ellipsis">{link.url}</div></div>}
       <h4 className="mb-s">Versions</h4>
       {[...doc.versions].reverse().map((v) => (
@@ -62,7 +84,6 @@ function DocDrawer({ doc, onClose }) {
           <Chip tone={v.scan === 'clean' ? 'ok' : v.scan === 'pending' ? 'warn' : 'bad'}>{v.scan === 'clean' ? 'Scan clean' : v.scan === 'pending' ? 'Scanning' : 'Quarantined'}</Chip>
         </div>
       ))}
-      {can(user, 'documents.review') && <Field label="Expiry date (alerts 30 days before)" className="mt"><input type="date" className="input" defaultValue={doc.expiresOn || ''} onBlur={(ev) => ev.target.value !== (doc.expiresOn || '') && run(() => api.docs.setExpiry(doc.id, ev.target.value), 'Expiry updated')} /></Field>}
       {doc.ocrText && <><h4 className="mt mb-s">Extracted text</h4><div className="tiny muted mono" style={{ whiteSpace: 'pre-wrap' }}>{doc.ocrText}</div></>}
     </Drawer>
   )
@@ -79,35 +100,31 @@ function Reject({ rq, onClose }) {
 export default function Documents() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun(); const nav = useNavigate()
   const [sp, setSp] = useSearchParams()
-  const view = sp.get('view') || 'requests'
-  const setView = (v) => { const n = new URLSearchParams(); n.set('view', v); setSp(n) }
+  // ?view=library and ?view=expiry are older links to the Documents tab
+  const view = ['requests', 'security'].includes(sp.get('view')) ? sp.get('view') : 'docs'
+  const setView = (v) => { const n = new URLSearchParams(); if (v !== 'docs') n.set('view', v); if (entity) n.set('entity', entity); setSp(n) }
   const set = (k, v) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n) }
   const ids = useMemo(() => visibleEntityIds(db, user), [db, user])
   const entities = db.entities.filter((e) => ids.has(e.id))
-  const [asking, setAsking] = useState(false); const [rej, setRej] = useState(null); const [q, setQ] = useState('')
-  const status = sp.get('status') || 'open'; const entity = sp.get('entity'); const folder = sp.get('folder')
+  const [asking, setAsking] = useState(false); const [rej, setRej] = useState(null); const [uploading, setUploading] = useState(null)
+  const status = sp.get('status') || 'open'; const entity = sp.get('entity')
   const reqs = db.docRequests.filter((r) => ids.has(r.entityId) && (!entity || r.entityId === entity))
   const shown = reqs.filter((r) => (status === 'open' ? OPEN_REQ.includes(r.status) : status === 'all' ? true : r.status === status)).sort((a, b) => (a.status === 'uploaded' ? -1 : 0) - (b.status === 'uploaded' ? -1 : 0) || a.dueDate.localeCompare(b.dueDate))
-  const docs = db.documents.filter((d) => ids.has(d.entityId) && (!entity || d.entityId === entity) && (!folder || d.folder === folder) && (!q || `${d.title} ${d.period} ${d.versions.at(-1).fileName}`.toLowerCase().includes(q.toLowerCase())))
-  const expiring = db.documents.filter((d) => ids.has(d.entityId) && d.expiresOn && diffDays(d.expiresOn, today) <= 60).sort((a, b) => a.expiresOn.localeCompare(b.expiresOn))
-  const openDoc = sp.get('doc') && db.documents.find((d) => d.id === sp.get('doc'))
+  const openDoc = sp.get('doc') && db.documents.find((d) => d.id === sp.get('doc') && ids.has(d.entityId))
+  const inStatus = (k) => reqs.filter((r) => (k === 'open' ? OPEN_REQ.includes(r.status) : k === 'all' || r.status === k)).length
   const counts = { open: reqs.filter((r) => OPEN_REQ.includes(r.status)).length, uploaded: reqs.filter((r) => r.status === 'uploaded').length, escalated: reqs.filter((r) => r.escalatedAt && OPEN_REQ.includes(r.status)).length }
   const ent = (id) => db.entities.find((e) => e.id === id)
   const quarantined = db.documents.filter((d) => ids.has(d.entityId) && d.versions.some((v) => v.scan === 'infected'))
   return (
     <>
-      <PageHeader title="Documents" subtitle="Client requests with automatic chasing, a versioned and scanned library, and expiry alerts."
-        actions={<>{can(user, 'documents.request') && <Button icon={BellRing} onClick={() => run(() => rawApi.docs.runNudges(), (r) => `Nudge engine: ${r.sent} reminder(s), ${r.escalated} escalation(s)`)}>Run nudges now</Button>}{can(user, 'documents.request') && <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>Request documents</Button>}</>} />
-      <div className="grid g4 mb">
-        <Tile onClick={() => { setView('requests'); }}><div className="big-num">{counts.open}</div><div className="small muted">Open requests</div></Tile>
-        <Tile onClick={() => set('status', 'uploaded')}><div className="big-num" style={{ color: counts.uploaded ? 'var(--violet)' : undefined }}>{counts.uploaded}</div><div className="small muted">Uploaded — waiting for your review</div></Tile>
-        <Tile><div className="big-num" style={{ color: counts.escalated ? 'var(--bad)' : undefined }}>{counts.escalated}</div><div className="small muted">Escalated to a human (deadline at risk)</div></Tile>
-        <Tile onClick={() => setView('expiry')}><div className="big-num" style={{ color: expiring.some((d) => d.expiresOn < today) ? 'var(--bad)' : undefined }}>{expiring.length}</div><div className="small muted">Expiring within 60 days</div></Tile>
-      </div>
-      <Tabs value={view} onChange={setView} tabs={[['requests', 'Requests', counts.open], ['library', 'Library'], ['expiry', 'Expiry alerts', expiring.length], ['security', 'Quarantine', quarantined.length]]} />
+      <PageHeader title="Documents" subtitle="Every client file in folders: scanned, versioned, verified, and chased when missing."
+        actions={<>{view === 'requests' && can(user, 'documents.request') && <Button icon={BellRing} onClick={() => run(() => rawApi.docs.runNudges(), (r) => `Nudge engine: ${r.sent} reminder(s), ${r.escalated} escalation(s)`)}>Run nudges now</Button>}{can(user, 'documents.request') && <Button variant={view === 'requests' ? 'primary' : ''} icon={Plus} onClick={() => setAsking(true)}>Request documents</Button>}</>} />
+      <Tabs value={view} onChange={setView} tabs={[['docs', 'Documents'], ['requests', 'Requests', counts.open], ['security', 'Quarantine', quarantined.length]]} />
+      {view === 'docs' && <Library entities={entities} onUpload={setUploading} onOpen={(r) => (r.kind === 'file' ? set('doc', r.id) : nav(`/documents?view=requests&status=open&entity=${r.entityId}`))} />}
       {view === 'requests' && (
         <>
-          <div className="row wrap mb"><Seg value={status} onChange={(v) => set('status', v)} options={[['open', 'Open'], ['uploaded', 'To review'], ['accepted', 'Accepted'], ['all', 'All']]} />
+          <div className="row wrap mb"><Seg value={status} onChange={(v) => set('status', v)} options={[['open', 'Open'], ['uploaded', 'To review'], ['accepted', 'Accepted'], ['all', 'All']].map(([k, l]) => [k, `${l} (${inStatus(k)})`])} />
+            {counts.escalated > 0 && <Chip tone="bad" dot>{counts.escalated} escalated</Chip>}
             <select className="select" style={{ width: 'auto' }} value={entity || ''} onChange={(e) => set('entity', e.target.value)}><option value="">All clients</option>{entities.map((e) => <option key={e.id} value={e.id}>{e.tradeName}</option>)}</select>
             <span className="grow" /><Updated extra={`${shown.length} shown`} /></div>
           <Tile pad={false}>{!shown.length ? <Empty icon={FileText} title="Nothing here">No requests in this view.</Empty> : (
@@ -125,41 +142,14 @@ export default function Documents() {
           </Tile>
         </>
       )}
-      {view === 'library' && (
-        <div className="side-split">
-          <Tile pad={false} style={{ alignSelf: 'start', maxHeight: '70vh', overflowY: 'auto' }}>
-            <button className={`list-item click ${!entity ? 'active' : ''}`} style={{ width: '100%', border: 0, background: !entity ? 'var(--accent-soft)' : 'transparent', textAlign: 'left' }} onClick={() => set('entity', '')}><span className="small grow">All clients</span><span className="tiny faint">{db.documents.filter((d) => ids.has(d.entityId)).length}</span></button>
-            {entities.map((e) => <button key={e.id} className="list-item click" style={{ width: '100%', border: 0, background: entity === e.id ? 'var(--accent-soft)' : 'transparent', textAlign: 'left' }} onClick={() => set('entity', e.id)}><span className="small grow ellipsis">{e.tradeName}</span><span className="tiny faint">{db.documents.filter((d) => d.entityId === e.id).length}</span></button>)}
-          </Tile>
-          <div className="col gap" style={{ minWidth: 0 }}>
-            <div className="row wrap"><div className="search-pill" style={{ maxWidth: 300 }}><Search size={15} /><input style={{ border: 0, outline: 0, background: 'transparent', flex: 1 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, period, file name" /></div>
-              <select className="select" style={{ width: 'auto' }} value={folder || ''} onChange={(e) => set('folder', e.target.value)}><option value="">All folders</option>{FOLDERS.map((f) => <option key={f}>{f}</option>)}</select><span className="grow" /><FilterChips filters={{ client: entity && ent(entity)?.tradeName, folder }} onClear={(k) => set(k === 'client' ? 'entity' : k, '')} /></div>
-            <Tile pad={false}>{!docs.length ? <Empty icon={FileText} title="No documents" /> : (
-              <div className="table-wrap" style={{ maxHeight: '62vh', overflowY: 'auto' }}><table className="table dense"><thead><tr><th>Document</th>{!entity && <th>Client</th>}<th>Folder</th><th>Versions</th><th>Sensitivity</th><th>Uploaded</th></tr></thead>
-                <tbody>{docs.map((d) => { const v = d.versions.at(-1); return <tr key={d.id} className="click" onClick={() => set('doc', d.id)}>
-                  <td className="small"><b>{d.title}</b><div className="tiny faint">{v.fileName}</div></td>{!entity && <td className="small">{ent(d.entityId)?.tradeName}</td>}<td className="small">{d.folder}</td>
-                  <td className="small">v{v.v} {v.scan !== 'clean' && <Chip tone={v.scan === 'pending' ? 'warn' : 'bad'}>{v.scan}</Chip>}</td>
-                  <td><Chip tone={d.sensitivity === 'restricted' ? 'bad' : d.sensitivity === 'confidential' ? 'warn' : 'neutral'}>{SENSITIVITY[d.sensitivity].split(' ')[0]}</Chip></td>
-                  <td className="small nowrap">{fmtShort(new Date(v.at).toISOString().slice(0, 10))}<div className="tiny faint">{v.byType === 'client' ? 'by client' : userName(db, v.by)}</div></td>
-                </tr> })}</tbody></table></div>)}</Tile>
-          </div>
-        </div>
-      )}
-      {view === 'expiry' && (
-        <Tile pad={false}>{!expiring.length ? <Empty title="Nothing expiring in 60 days" /> : expiring.map((d) => { const n = diffDays(d.expiresOn, today); return (
-          <div key={d.id} className="list-item click" onClick={() => set('doc', d.id)}>
-            <Siren size={16} style={{ color: n < 0 ? 'var(--bad)' : n <= 30 ? 'var(--warn)' : 'var(--text-3)' }} />
-            <span className="grow small"><b>{d.title}</b> — {ent(d.entityId)?.tradeName}</span>
-            <Chip tone={n < 0 ? 'bad' : n <= 30 ? 'warn' : 'neutral'} dot pulse={n < 0}>{n < 0 ? `Expired ${-n}d ago` : `Expires ${fmtDate(d.expiresOn)} (${n}d)`}</Chip>
-          </div>) })}</Tile>
-      )}
       {view === 'security' && (
         <Tile title="Quarantined uploads" pad={false}>{!quarantined.length ? <Empty icon={ShieldCheck} title="No blocked files">Uploads are held in quarantine until the malware scan finishes; files that fail are never downloadable. Try uploading a file named <span className="mono">eicar-test.pdf</span> from the client portal.</Empty> : quarantined.map((d) => d.versions.filter((v) => v.scan === 'infected').map((v) => (
           <div key={`${d.id}-${v.v}`} className="list-item"><ShieldAlert size={16} style={{ color: 'var(--bad)' }} /><span className="grow small"><b>{v.fileName}</b> — {ent(d.entityId)?.tradeName}<div className="tiny muted">{v.note}</div></span><span className="tiny faint">{fmtDateTime(v.at)}</span></div>)))}</Tile>
       )}
       {asking && <RequestModal entities={entities} preset={entity} onClose={() => setAsking(false)} />}
       {rej && <Reject rq={rej} onClose={() => setRej(null)} />}
-      {openDoc && <DocDrawer doc={openDoc} onClose={() => set('doc', '')} />}
+      {uploading && <UploadModal entities={entities} preset={uploading} onClose={() => setUploading(null)} />}
+      {openDoc && <DocDrawer key={openDoc.id} doc={openDoc} onReject={(rq) => { set('doc', ''); setRej(rq) }} onClose={() => set('doc', '')} />}
     </>
   )
 }

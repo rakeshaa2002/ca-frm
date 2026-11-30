@@ -2,7 +2,8 @@
 // (blueprint §10, §18 "Document portal": client sees own docs, infected file blocked, reminders deduplicated).
 import { fail } from '../../domain/errors.js'
 import { requirePerm, requireEntity, can } from '../../domain/rbac.js'
-import { checkUpload, scanVerdict, dueNudges } from '../../domain/documents.js'
+import { checkUpload, scanVerdict, dueNudges, docStatus, folderList, homeFor, CATEGORIES, RESTRICTED_CATEGORIES } from '../../domain/documents.js'
+import { containsPii } from '../../domain/chatbot.js'
 import { DOC_TYPES } from '../../data/templates.js'
 import { uid } from '../../lib/rng.js'
 import { addDays } from '../../lib/dates.js'
@@ -18,6 +19,12 @@ export function docsApi(ctx) {
     if (u.role === 'client') { if (u.entityId !== entityId) fail('FORBIDDEN', 'Clients can only access their own documents') }
     else requireEntity(d, u, entityId)
   }
+
+  const noPii = (text, what) => { if (containsPii(text)) fail('VALIDATION', `Do not put PAN or Aadhaar numbers in the ${what}`) }
+  const checkFolder = (d, name) => { if (!folderList(d).includes(name)) fail('VALIDATION', 'Choose a folder from the list') }
+  const checkCategory = (name) => { if (!CATEGORIES.includes(name)) fail('VALIDATION', 'Choose a category from the list') }
+  // the person who uploaded a file cannot also approve it
+  const notOwnUpload = (u, v) => { if (v?.byType === 'staff' && v.by === u.id) fail('MAKER_CHECKER', 'Someone else must verify a file you uploaded') }
 
   return {
     request(actorId, { entityId, taskId = null, docTypes = [], title, dueDate, note = '' }) {
@@ -36,20 +43,29 @@ export function docsApi(ctx) {
       })
     },
     // Upload lands in quarantine (scan pending); finishScan releases or blocks it.
-    upload(actorId, { entityId, requestId = null, file, folder, title, period = '' }) {
+    // Staff choose the folder and category; for requests and client uploads they come from the document type.
+    upload(actorId, { entityId, requestId = null, file, folder, category, title, period = '', expiresOn = null }) {
       return tx(actorId, 'docs.upload', (d, u) => {
         ensureClientScope(d, u, entityId)
         if (u.role !== 'client') requirePerm(u, 'documents.view', 'upload documents')
         const chk = checkUpload(file)
         if (!chk.ok) fail('VALIDATION', chk.reason)
-        const rq = requestId ? d.docRequests.find((r) => r.id === requestId) : null
+        const rq = requestId ? d.docRequests.find((r) => r.id === requestId) || fail('NOT_FOUND', 'Request not found') : null
         if (rq && rq.entityId !== entityId) fail('FORBIDDEN', 'Request belongs to another client')
+        if (rq && ['accepted', 'expired'].includes(rq.status)) fail('INVALID_TRANSITION', 'This request is already closed')
+        let home = homeFor(rq?.docType)
+        if (!rq && u.role !== 'client') {
+          if (folder) checkFolder(d, folder)
+          if (category) checkCategory(category)
+          noPii(title, 'document name'); noPii(period, 'period')
+          home = { folder: folder || home.folder, category: category || home.category }
+        }
         const existing = rq ? d.documents.find((x) => x.requestId === rq.id) : null
         const version = { v: existing ? existing.versions.length + 1 : 1, fileName: file.name, size: file.size, mime: file.type || 'application/octet-stream', sha256: file.sha256 || '', at: now(), by: u.role === 'client' ? u.contactId || u.id : u.id, byType: u.role === 'client' ? 'client' : 'staff', scan: 'pending', note: u.role === 'client' ? 'Uploaded via client portal' : 'Uploaded by staff', sample: file.sample || '' }
         let doc = existing
         if (doc) doc.versions.push(version)
         else {
-          doc = { id: uid('d'), entityId, folder: folder || (rq?.docType === 'bank_statement' ? 'Bank statements' : 'Correspondence'), title: title || rq?.title || file.name, docType: rq?.docType || null, period: period || rq?.period || '', sensitivity: 'confidential', retentionYears: 8, expiresOn: null, requestId: rq?.id || null, taskId: rq?.taskId || null, tags: [], versions: [version], ocrText: '' }
+          doc = { id: uid('d'), entityId, ...home, title: title || rq?.title || file.name, docType: rq?.docType || null, period: period || rq?.period || '', sensitivity: RESTRICTED_CATEGORIES.includes(home.category) ? 'restricted' : 'confidential', retentionYears: 8, expiresOn: (u.role !== 'client' && expiresOn) || null, requestId: rq?.id || null, taskId: rq?.taskId || null, tags: [], versions: [version], ocrText: '' }
           d.documents.push(doc)
           if (rq) rq.documentIds.push(doc.id)
         }
@@ -72,8 +88,8 @@ export function docsApi(ctx) {
           return done('infected', { target: { type: 'document', id: doc.id }, entityId: e.id, summary: `Malware scan BLOCKED “${v.fileName}” (quarantined)` })
         }
         if (rq && ['requested', 'rejected'].includes(rq.status)) { rq.status = 'uploaded'; rq.uploadedAt = now() }
-        if (owner) notify(d, owner, { type: 'upload', title: `${e.tradeName} uploaded ${rq?.title || doc.title}`, body: 'Scan clean — ready for your review', link: rq?.taskId ? `/work/task/${rq.taskId}` : '/documents?view=requests' })
-        if (v.byType === 'client') comm(d, { entityId: e.id, taskId: rq?.taskId || null, channel: 'portal', direction: 'in', from: 'client', body: `Uploaded: ${rq?.title || doc.title} (${v.fileName})` })
+        if (owner && owner !== v.by) notify(d, owner, { type: 'upload', title: v.byType === 'client' ? `${e.tradeName} uploaded ${rq?.title || doc.title}` : `Added for ${e.tradeName}: ${rq?.title || doc.title}`, body: 'Scan clean — ready for your review', link: rq?.taskId ? `/work/task/${rq.taskId}` : '/documents?view=requests' })
+        if (v.byType === 'client') comm(d, { entityId: e.id, taskId: rq?.taskId || null, channel: 'portal', direction: 'in', from: 'client', body: `Uploaded: ${rq?.title || doc.title} (${v.fileName})`, auto: true })
         return done('clean', { target: { type: 'document', id: doc.id }, entityId: e.id, summary: `Malware scan clean — “${v.fileName}” released` })
       })
     },
@@ -84,7 +100,12 @@ export function docsApi(ctx) {
         requireEntity(d, u, rq.entityId)
         if (rq.status !== 'uploaded') fail('INVALID_TRANSITION', 'Nothing uploaded to review yet')
         const e = ent(d, rq.entityId)
+        const doc = d.documents.find((x) => x.id === rq.documentIds.at(-1))
+        const latest = doc?.versions.at(-1)
         if (accept) {
+          notOwnUpload(u, latest)
+          if (latest && latest.scan !== 'clean') fail('INVALID_TRANSITION', latest.scan === 'pending' ? 'The newest file is still being scanned' : 'The newest file was blocked by the virus scan — ask for a new copy')
+          if (doc) doc.verified = { v: latest.v, by: u.id, at: now() }
           rq.status = 'accepted'; rq.acceptedAt = now(); rq.acceptedBy = u.id
           const task = rq.taskId && d.tasks.find((t) => t.id === rq.taskId)
           if (task) {
@@ -121,6 +142,58 @@ export function docsApi(ctx) {
           }
         }
         return done({ sent, escalated }, { summary: `Nudge engine run — ${sent} reminder(s) sent, ${escalated} escalation(s)` })
+      })
+    },
+    // Verify a file that did not come through a request (requests are accepted or rejected with review()).
+    verify(actorId, docId) {
+      return tx(actorId, 'docs.verify', (d, u) => {
+        requirePerm(u, 'documents.review', 'verify documents')
+        const doc = d.documents.find((x) => x.id === docId) || fail('NOT_FOUND', 'Document not found')
+        requireEntity(d, u, doc.entityId)
+        const rq = doc.requestId ? d.docRequests.find((r) => r.id === doc.requestId) : null
+        if (rq?.status === 'uploaded') fail('INVALID_TRANSITION', 'Accept or reject this file on its request')
+        if (docStatus(doc, rq) !== 'pending') fail('INVALID_TRANSITION', 'This file is not waiting for review')
+        const v = doc.versions.at(-1)
+        notOwnUpload(u, v)
+        doc.verified = { v: v.v, by: u.id, at: now() }
+        return done('verified', { target: { type: 'document', id: docId, label: doc.title }, entityId: doc.entityId, summary: `Verified ${doc.title} (v${v.v})` })
+      })
+    },
+    // Move a document to another folder, or correct its category or period.
+    organise(actorId, docId, patch = {}) {
+      return tx(actorId, 'docs.organise', (d, u) => {
+        requirePerm(u, 'documents.review', 'organise documents')
+        const doc = d.documents.find((x) => x.id === docId) || fail('NOT_FOUND', 'Document not found')
+        requireEntity(d, u, doc.entityId)
+        const before = { folder: doc.folder, category: doc.category, period: doc.period }
+        if (patch.folder !== undefined) { checkFolder(d, patch.folder); doc.folder = patch.folder }
+        if (patch.category !== undefined) {
+          checkCategory(patch.category); doc.category = patch.category
+          if (RESTRICTED_CATEGORIES.includes(doc.category)) doc.sensitivity = 'restricted' // never lowered automatically
+        }
+        if (patch.period !== undefined) { const p = String(patch.period).trim().slice(0, 40); noPii(p, 'period'); doc.period = p }
+        return done(true, { target: { type: 'document', id: docId, label: doc.title }, entityId: doc.entityId, summary: `Organised ${doc.title}`, before, after: { folder: doc.folder, category: doc.category, period: doc.period } })
+      })
+    },
+    addFolder(actorId, name) {
+      return tx(actorId, 'docs.folder_add', (d, u) => {
+        requirePerm(u, 'documents.review', 'add folders')
+        const clean = String(name || '').replace(/\s+/g, ' ').trim()
+        if (clean.length < 2 || clean.length > 40) fail('VALIDATION', 'Use 2 to 40 characters for the folder name')
+        noPii(clean, 'folder name')
+        if (['all documents', ...folderList(d).map((f) => f.toLowerCase())].includes(clean.toLowerCase())) fail('CONFLICT', 'A folder with this name already exists')
+        d.docFolders ||= []
+        d.docFolders.push({ id: uid('df'), name: clean, by: u.id, at: now() })
+        return done(clean, { summary: `Added document folder “${clean}”` })
+      })
+    },
+    removeFolder(actorId, name) {
+      return tx(actorId, 'docs.folder_remove', (d, u) => {
+        requirePerm(u, 'documents.review', 'remove folders')
+        if (!(d.docFolders || []).some((f) => f.name === name)) fail('NOT_FOUND', 'Only folders your firm added can be removed')
+        if (d.documents.some((x) => x.folder === name)) fail('CONFLICT', 'Move the documents in this folder first')
+        d.docFolders = d.docFolders.filter((f) => f.name !== name)
+        return done(true, { summary: `Removed document folder “${name}”` })
       })
     },
     setExpiry(actorId, docId, expiresOn) {

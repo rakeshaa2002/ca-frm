@@ -3,12 +3,14 @@
 import { useState } from 'react'
 import { Plus, CircleStop } from 'lucide-react'
 import { useApi, useDb, useRun, useSession } from '../../store/hooks.js'
-import { Tile, Chip, Button, Modal, Field, Avatar } from '../../components/ui.jsx'
+import { Tile, Chip, Button, Modal, Field, Avatar, Empty } from '../../components/ui.jsx'
 import { can } from '../../domain/rbac.js'
 import { SERVICES } from '../../data/templates.js'
-import { userName } from '../../state/selectors.js'
+import { userName, annualFee } from '../../state/selectors.js'
 import { inr } from '../../lib/format.js'
-import { fmtShort } from '../../lib/dates.js'
+import { fmtMonth } from '../../lib/dates.js'
+
+const PER = { monthly: 'a month', quarterly: 'a quarter', annual: 'a year' }
 
 export default function Engagements({ entity, lead }) {
   const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun()
@@ -19,14 +21,20 @@ export default function Engagements({ entity, lead }) {
   const [f, setF] = useState({ service: '', fee: '', billingTerms: '' })
   const [reason, setReason] = useState('')
   const manage = can(user, 'clients.manage')
+  const yearly = list.filter((g) => g.status === 'active').reduce((s, g) => s + annualFee(g), 0)
   const pick = (k) => setF({ service: k, fee: SERVICES[k]?.fee || '', billingTerms: SERVICES[k]?.billing || '' })
   return (
-    <Tile title="Engagements" action={manage && <Button size="xs" icon={Plus} onClick={() => { pick(options[0]?.[0] || ''); setAdding(true) }}>Add service</Button>}>
-      {list.map((g) => <div key={g.id} className="row sb small" style={{ padding: '5px 0', opacity: g.status === 'active' ? 1 : 0.55 }}>
-        <span><b>{g.name}</b> <span className="muted">· {g.billingTerms}</span>{g.status !== 'active' && <span className="tiny"> · ended {fmtShort(g.end)} — {g.endReason}</span>}</span>
-        <span className="row gap-s"><span className="num">{inr(g.fee)}{g.frequency === 'monthly' ? '/mo' : ''}</span><Avatar name={userName(db, g.team?.preparer)} size={20} />{manage && g.status === 'active' && <button className="icon-btn sm" title="End engagement" onClick={() => { setReason(''); setEnding(g) }}><CircleStop size={13} /></button>}</span>
-      </div>)}
-      {lead && <div className="tiny faint mt-s">Converted from lead via {lead.source.channel}{lead.source.utm?.campaign ? ` (${lead.source.utm.campaign})` : ''}</div>}
+    <Tile title="Fee & engagement" pad={false} action={<span className="row gap-s"><span className="small muted">Annual fee <b className="num" style={{ color: 'var(--text)' }}>{inr(yearly)}</b></span>{manage && <Button size="xs" icon={Plus} onClick={() => { pick(options[0]?.[0] || ''); setAdding(true) }}>Add service</Button>}</span>}>
+      {!list.length ? <Empty title="No services yet" /> : <div className="table-wrap"><table className="table dense">
+        <thead><tr><th>Service</th><th>Engagement period</th><th className="amt">Annual fee</th>{manage && <th />}</tr></thead>
+        <tbody>{list.map((g) => <tr key={g.id} style={{ opacity: g.status === 'active' ? 1 : 0.6 }}>
+          <td className="small"><b>{g.name}</b><div className="row wrap tiny muted" style={{ gap: '2px 8px' }} title={g.billingTerms}><span className="nowrap">{inr(g.fee)} {PER[g.frequency] || ''}</span><span className="row nowrap" style={{ gap: 4 }}><Avatar name={userName(db, g.team?.preparer)} size={16} />{userName(db, g.team?.preparer)}</span></div></td>
+          <td className="small nowrap">Since {fmtMonth(g.start.slice(0, 7))}<div>{g.status === 'active' ? <Chip tone="ok" dot>Ongoing</Chip> : <>Ended {fmtMonth((g.end || '').slice(0, 7))}<div className="tiny muted" style={{ whiteSpace: 'normal' }}>Ended: {g.endReason}</div></>}</div></td>
+          <td className="amt">{inr(annualFee(g))}</td>
+          {manage && <td>{g.status === 'active' && <button className="icon-btn sm" title="End engagement" onClick={() => { setReason(''); setEnding(g) }}><CircleStop size={13} /></button>}</td>}
+        </tr>)}</tbody>
+      </table></div>}
+      {lead && <div className="tiny faint" style={{ padding: '8px 14px' }}>Converted from lead via {lead.source.channel}{lead.source.utm?.campaign ? ` (${lead.source.utm.campaign})` : ''}</div>}
       {adding && <Modal title={`Add a service for ${entity.tradeName}`} onClose={() => setAdding(false)} footer={<><Button onClick={() => setAdding(false)}>Cancel</Button><Button variant="primary" disabled={!f.service} onClick={() => { if (run(() => api.clients.addEngagement(entity.id, f), (r) => `Engagement added — ${r.tasks} task(s) generated`)) setAdding(false) }}>Add engagement</Button></>}>
         <div className="form-grid">
           <Field label="Service" className="span2"><select className="select" value={f.service} onChange={(e) => pick(e.target.value)}>{options.map(([k, s]) => <option key={k} value={k}>{s.name}</option>)}</select></Field>

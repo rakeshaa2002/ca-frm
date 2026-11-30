@@ -83,10 +83,68 @@ export function leadsApi(ctx) {
         if (!isMobile(p.phone)) fail('VALIDATION', 'Enter a valid mobile number', { phone: 'Invalid' })
         const routed = p.ownerId ? { ownerId: p.ownerId, team: 'manual' } : pickOwner(d, p.service, now())
         const lead = buildLead(d, { ...p, consent: p.consent !== false }, { channel: p.channel || 'walkin', ...routed, by: u.id })
+        if (p.stage && ['new', 'contacted', 'consultation', 'proposal'].includes(p.stage)) {
+          lead.stage = p.stage
+          if (p.stage !== 'new') {
+            lead.firstResponseAt = now()
+            event(lead, u.id, 'stage', `New → ${stageLabel(p.stage)}`)
+          }
+        }
+        if (p.note?.trim()) event(lead, u.id, 'note', p.note.trim())
         d.leads.unshift(lead)
-        if (lead.ownerId !== u.id) notify(d, lead.ownerId, { type: 'lead', title: `Lead assigned — ${lead.company || lead.name}`, body: `Added by ${u.name}`, link: `/leads/${lead.id}` })
+        if (lead.ownerId && lead.ownerId !== u.id) notify(d, lead.ownerId, { type: 'lead', title: `Lead assigned — ${lead.company || lead.name}`, body: `Added by ${u.name}`, link: `/leads/${lead.id}` })
         webhook(d, 'lead.created', lead.id)
         return done(lead.id, { target: { type: 'lead', id: lead.id }, summary: `Lead added manually: ${lead.name}` })
+      })
+    },
+    update(actorId, id, p = {}) {
+      return tx(actorId, 'lead.update', (d, u) => {
+        requirePerm(u, 'leads.manage', 'update leads')
+        const l = getLead(d, id)
+        if (p.name !== undefined) {
+          if (!p.name || p.name.trim().length < 2) fail('VALIDATION', 'Name is required', { name: 'Required' })
+          l.name = p.name.trim()
+        }
+        if (p.phone !== undefined) {
+          if (!isMobile(p.phone)) fail('VALIDATION', 'Enter a valid mobile number', { phone: 'Invalid' })
+          l.phone = normalizePhone(p.phone)
+        }
+        if (p.email !== undefined) l.email = p.email.trim()
+        if (p.company !== undefined) l.company = p.company.trim()
+        if (p.service !== undefined && p.service) l.service = p.service
+        if (p.entityType !== undefined && p.entityType) l.entityType = p.entityType
+        if (p.city !== undefined) l.city = p.city.trim()
+        if (p.channel !== undefined && p.channel) l.source = { ...(l.source || {}), channel: p.channel }
+        if (p.ownerId !== undefined && p.ownerId !== l.ownerId) {
+          const prev = l.ownerId; l.ownerId = p.ownerId || null
+          event(l, u.id, 'assigned', `Reassigned from ${userName(d, prev)} to ${userName(d, l.ownerId)}`)
+          if (l.ownerId && l.ownerId !== u.id) notify(d, l.ownerId, { type: 'lead', title: `Lead assigned — ${l.company || l.name}`, body: `By ${u.name}`, link: `/leads/${id}` })
+        }
+        if (p.stage !== undefined && p.stage !== l.stage) {
+          if (l.convertedEntityId) fail('INVALID_TRANSITION', 'Converted leads are closed')
+          if (p.stage === 'won') fail('VALIDATION', 'Use “Convert to client” to win a lead')
+          if (p.stage === 'lost' && !p.lostReason?.trim() && !p.note?.trim()) fail('VALIDATION', 'Give a reason for marking this lead lost')
+          const from = l.stage; l.stage = p.stage
+          if (!l.firstResponseAt && p.stage !== 'new') l.firstResponseAt = now()
+          if (p.stage === 'lost') l.lostReason = (p.lostReason || p.note).trim()
+          else l.lostReason = ''
+          event(l, u.id, 'stage', `${stageLabel(from)} → ${stageLabel(p.stage)}${p.note?.trim() ? ` — ${p.note.trim()}` : p.lostReason ? ` — ${p.lostReason}` : ''}`)
+        } else if (p.note?.trim()) {
+          event(l, u.id, 'note', p.note.trim())
+        }
+        if (p.note?.trim() || (p.stage && !['new', 'lost'].includes(p.stage))) l.followUpAt = addBusinessHours(now(), 24)
+        return done(l.id, { target: { type: 'lead', id: l.id, label: l.name }, summary: `Updated lead: ${l.name}` })
+      })
+    },
+    remove(actorId, id) {
+      return tx(actorId, 'lead.delete', (d, u) => {
+        requirePerm(u, 'leads.manage', 'delete leads')
+        const idx = d.leads.findIndex((l) => l.id === id)
+        if (idx < 0) fail('NOT_FOUND', 'Lead not found')
+        const l = d.leads[idx]
+        if (l.convertedEntityId) fail('CONFLICT', 'Converted leads cannot be deleted')
+        d.leads.splice(idx, 1)
+        return done(true, { target: { type: 'lead', id, label: l.name }, summary: `Deleted lead: ${l.name}` })
       })
     },
     setStage(actorId, id, stage, note = '') {

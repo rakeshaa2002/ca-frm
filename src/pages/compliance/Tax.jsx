@@ -1,7 +1,7 @@
 // Tax & compliance desks (Practice OS 04): ITR records with computation, GST desk (readiness checklist,
 // e-invoice / e-way records, GSTR-9 working), notices register, Compliance Control Centre and MCA meetings.
 import { useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Calculator, CheckCircle2, Send, AlertTriangle, Plus, FileSignature, ShieldAlert, Check, X, Gavel } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
 import { PageHeader, Tile, Chip, Button, Tabs, Modal, Field, Empty, Updated, Seg } from '../../components/ui.jsx'
@@ -100,11 +100,14 @@ export function ItrRecord() {
 }
 
 /* ---------------- GST desk ---------------- */
+const DESKS = [['readiness', 'Return readiness'], ['einvoice', 'E-invoice & e-way bills'], ['gstr9', 'GSTR-9 working'], ['notices', 'Notices']]
 export function GstDesk() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun(); const nav = useNavigate()
   const ids = visibleEntityIds(db, user)
   const gstClients = db.entities.filter((e) => ids.has(e.id) && e.gstins?.length)
-  const [tab, setTab] = useState('readiness')
+  const [sp, setSp] = useSearchParams() // links to a notice open its tab with &desk=notices
+  const tab = DESKS.some(([k]) => k === sp.get('desk')) ? sp.get('desk') : DESKS[0][0]
+  const setTab = (k) => { const n = new URLSearchParams(sp); n.set('desk', k); setSp(n) }
   const [month, setMonth] = useState(monthKey(addMonths(monthStart(today), -1)))
   const months = [0, 1, 2, 3].map((k) => monthKey(addMonths(monthStart(today), -k)))
   const ready = useMemo(() => gstClients.map((e) => G.gstReadiness(db, e.id, month, today)), [db, month, today])
@@ -116,7 +119,7 @@ export function GstDesk() {
   const [ewb, setEwb] = useState(null)
   return (
     <>
-      <Tabs value={tab} onChange={setTab} tabs={[['readiness', 'Return readiness'], ['einvoice', 'E-invoice & e-way bills'], ['gstr9', 'GSTR-9 working'], ['notices', 'Notices']]} />
+      <Tabs value={tab} onChange={setTab} tabs={DESKS} />
       {tab === 'readiness' && <>
         <div className="row wrap mb"><Seg value={month} onChange={setMonth} options={months.map((m) => [m, fmtMonth(m)])} /><span className="grow" /><span className="small muted">{ready.filter((r) => r.ready).length} of {ready.length} clients ready to file</span><Updated /></div>
         <div className="grid g2">{ready.sort((a, b) => a.score - b.score).map((r) => <Tile key={r.entity.id} title={<span className="row gap-s"><Ring value={r.score} size={30} stroke={4} tone={r.ready ? 'ok' : r.score >= 0.7 ? 'warn' : 'bad'} />{r.entity.tradeName}</span>} action={r.due && <Chip tone={r.filed === r.total && r.total ? 'ok' : r.daysToDue < 0 ? 'bad' : r.daysToDue <= 3 ? 'warn' : 'neutral'} dot pulse={r.daysToDue >= 0 && r.daysToDue <= 2 && r.filed < r.total}>{r.filed === r.total && r.total ? 'Filed' : r.daysToDue < 0 ? `Overdue ${-r.daysToDue}d` : `Due ${fmtShort(r.due)}`}</Chip>}>

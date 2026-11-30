@@ -1,37 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { Home, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, Route as RouteIcon, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Zap, Sparkles } from 'lucide-react'
+import { LayoutDashboard, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Sparkles, FileSignature, MessageCircleQuestion } from 'lucide-react'
 import { useApi, useDb, useSession, useToast, useToday } from '../store/hooks.js'
 import { resetDemo } from '../store/index.js'
-import { can, ROLES } from '../domain/rbac.js'
+import { can, ROLES, STAFF_ROLES } from '../domain/rbac.js'
 import { Avatar, IconButton, Popover, Kbd, Button } from '../components/ui.jsx'
-import { visibleTasks, todayBuckets, unreadFor, docsPending } from '../state/selectors.js'
+import { visibleTasks, todayBuckets, unreadFor, docsPending, conversations } from '../state/selectors.js'
 import { timeAgo } from '../lib/dates.js'
 import CommandBar from './CommandBar.jsx'
-import DemoGuide from './DemoGuide.jsx'
 import { partnerActions } from '../domain/practice.js'
 import Assistant from './Assistant.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
+import CheckInButton from './CheckInButton.jsx'
+import CaLogo from '../components/CaLogo.jsx'
 
 export function navFor(user) {
   if (!user) return []
-  if (user.role === 'support') return [{ to: '/', label: 'Support console', icon: LifeBuoy, end: true }, { to: '/settings/support', label: 'Access requests', icon: Settings }]
+  if (user.role === 'support') return [{ to: '/', label: 'Support console', icon: LifeBuoy, end: true }]
   const staff = user.role !== 'client'
   return [
-    { to: '/', label: 'Home', icon: Home, end: true, show: true },
-    { to: '/action-centre', label: 'Action Centre', icon: Zap, show: ['partner', 'ca'].includes(user.role), key: 'actions' },
+    { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, show: true, key: 'actions' },
     { to: '/leads', label: 'Leads', icon: Megaphone, show: can(user, 'leads.view'), key: 'leads' },
     { to: '/clients', label: 'Clients', icon: Building2, show: can(user, 'clients.view') },
-    { to: '/work', label: 'Work', icon: ListTodo, show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
+    { to: '/work', label: 'Tasks Management', icon: ListTodo, show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
+    { to: '/people', label: 'HRMS', icon: UsersRound, show: staff },
     { to: '/compliance', label: 'Compliance', icon: CalendarClock, show: can(user, 'compliance.view'), key: 'compliance' },
     { to: '/accounting', label: 'Accounting', icon: Calculator, show: can(user, 'accounting.view') },
     { to: '/documents', label: 'Documents', icon: FolderOpen, show: can(user, 'documents.view'), key: 'docs' },
     { to: '/billing', label: 'Billing', icon: Receipt, show: can(user, 'billing.view') },
     { to: '/comms', label: 'Communication', icon: MessagesSquare, show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
+    { to: '/agreements', label: 'Agreements', icon: FileSignature, show: can(user, 'clients.view') },
+    { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, show: can(user, 'comms.view') },
     { to: '/knowledge', label: 'Knowledge', icon: Library, show: can(user, 'knowledge.view') },
-    { to: '/people', label: 'People', icon: UsersRound, show: staff },
     { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, show: can(user, 'reports.view') },
-    { to: '/settings', label: 'Settings', icon: Settings, show: can(user, 'settings.manage') || can(user, 'settings.users') || can(user, 'audit.view') },
+    { to: '/settings', label: 'Settings', icon: Settings, show: can(user, 'settings.users') || can(user, 'audit.view') },
   ].filter((n) => n.show)
 }
 
@@ -41,15 +43,15 @@ function PersonaMenu({ open, onClose }) {
   const api = useApi()
   const nav = useNavigate()
   const toast = useToast()
-  const groups = ['partner', 'ca', 'manager', 'senior', 'article', 'billing', 'hr', 'admin', 'support']
-  const switchTo = (u) => { try { api.session.switchTo(u.id); signIn(u.id); onClose(); nav('/'); toast(`Now viewing as ${u.name} (${ROLES[u.role].short})`, 'info') } catch (e) { toast(e.message, 'bad') } }
+  const groups = [...STAFF_ROLES, 'support']
+  const switchTo = (u) => { try { api.session.switchTo(u.id); signIn(u.id); onClose(); nav('/'); toast(`Now viewing as ${u.name} (${ROLES[u.role]?.short || u.role})`, 'info') } catch (e) { toast(e.message, 'bad') } }
   return (
     <Popover open={open} onClose={onClose} style={{ right: 0, top: 46, width: 340, maxHeight: '75vh', overflowY: 'auto' }}>
       <div style={{ padding: 10 }}>
         <div className="tiny faint" style={{ padding: '2px 6px 8px' }}>Demo: switch persona (each role sees a different OS)</div>
         {groups.map((g) => db.users.filter((u) => u.role === g && u.active !== false).map((u) => (
           <button key={u.id} className={`persona ${u.id === user?.id ? 'sel' : ''}`} style={{ marginBottom: 6 }} onClick={() => switchTo(u)}>
-            <Avatar name={u.name} size={30} /><span className="grow"><b className="small" style={{ display: 'block' }}>{u.name}</b><span className="tiny muted">{ROLES[u.role].label} · {u.title}</span></span>
+            <Avatar name={u.name} size={30} /><span className="grow"><b className="small" style={{ display: 'block' }}>{u.name}</b><span className="tiny muted">{ROLES[u.role]?.label || u.role} · {u.title}</span></span>
           </button>
         )))}
         <div className="tiny faint" style={{ padding: '8px 6px 6px' }}>Client portal (magic link, opens a mobile view)</div>
@@ -94,12 +96,10 @@ export default function Shell() {
   const [cmd, setCmd] = useState(null)
   const [assistant, setAssistant] = useState(false)
   const [menu, setMenu] = useState(null)
-  const [guide, setGuide] = useState(() => { try { return localStorage.getItem('caos.guide') === '1' } catch { return false } })
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light')
   const seen = useRef(null)
 
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('caos.theme', theme) } catch { /* ignore */ } }, [theme])
-  useEffect(() => { try { localStorage.setItem('caos.guide', guide ? '1' : '0') } catch { /* ignore */ } }, [guide])
   useEffect(() => { setMobileOpen(false) }, [loc.pathname])
   useEffect(() => {
     const h = (e) => {
@@ -125,7 +125,7 @@ export default function Shell() {
       leads: db.leads.filter((l) => l.stage === 'new' && (user.role === 'partner' || l.ownerId === user.id)).length,
       compliance: b.critical.length,
       docs: docsPending(db, user, today).filter((r) => r.status === 'uploaded').length,
-      comms: (db.queries || []).filter((q) => q.status !== 'closed' && (q.assigneeId === user.id || user.role === 'partner')).length,
+      comms: conversations(db, user).filter((c) => c.awaiting).length, // same number as the "Awaiting response" box
       actions: ['partner', 'ca'].includes(user.role) ? partnerActions(db, user, today).filter((a) => a.urgency >= 2).length : 0,
     }
   }, [db, user, today])
@@ -138,7 +138,7 @@ export default function Shell() {
     <div className={`app ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
       <aside className="side">
         <div className="brand">
-          <span className="logo">{db.firm.logo ? <img src={db.firm.logo} alt="" /> : db.firm.initials}</span>
+          <span className="logo ca-badge">{db.firm.logo ? <img src={db.firm.logo} alt={db.firm.name} /> : <CaLogo />}</span>
           <div className="grow"><b className="ellipsis">{db.firm.shortName || db.firm.name}</b><small>{db.firm.tagline}</small></div>
         </div>
         <nav className="nav" aria-label="Main">
@@ -150,7 +150,7 @@ export default function Shell() {
         </nav>
         <div className="side-foot">
           <button className="list-item click" style={{ width: '100%', border: 0, background: 'transparent' }} onClick={() => setMenu('persona')}>
-            <Avatar name={user.name} size={30} /><span className="grow who" style={{ textAlign: 'left' }}><b className="small ellipsis" style={{ display: 'block' }}>{user.name}</b><span className="tiny muted">{ROLES[user.role].label}</span></span>
+            <Avatar name={user.name} size={30} /><span className="grow who" style={{ textAlign: 'left' }}><b className="small ellipsis" style={{ display: 'block' }}>{user.name}</b><span className="tiny muted">{ROLES[user.role]?.label || user.role}</span></span>
           </button>
           <div className="powered">Powered by {db.firm.poweredBy || 'Arquette Digital'}</div>
         </div>
@@ -164,24 +164,23 @@ export default function Shell() {
           </button>
           <IconButton icon={Mic} label="Voice command" onClick={() => setCmd({ voice: true })} />
           <div className="grow" />
-          <button className="btn sm" onClick={() => setAssistant(true)} title="AI Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Assistant</span></button>
-          <button className={`btn sm ${guide ? 'primary' : ''} desktop-only`} onClick={() => setGuide((g) => !g)}><RouteIcon size={14} />Demo guide</button>
+          <button className={`btn sm ${assistant ? 'primary' : ''}`} onClick={() => setAssistant((a) => !a)} title="AI Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Assistant</span></button>
+          <CheckInButton />
           <IconButton icon={theme === 'dark' ? Sun : Moon} label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
           <div style={{ position: 'relative' }}>
             <IconButton icon={Bell} label="Notifications" badge={unread || null} onClick={() => setMenu(menu === 'notif' ? null : 'notif')} />
             <NotificationMenu open={menu === 'notif'} onClose={() => setMenu(null)} />
           </div>
           <div style={{ position: 'relative' }}>
-            <button className="btn sm ghost" onClick={() => setMenu(menu === 'persona' ? null : 'persona')} title="Switch persona"><Avatar name={user.name} size={26} /><span className="desktop-only">{ROLES[user.role].short}</span></button>
+            <button className="btn sm ghost" onClick={() => setMenu(menu === 'persona' ? null : 'persona')} title="Switch persona"><Avatar name={user.name} size={26} /><span className="desktop-only">{ROLES[user.role]?.short || user.role}</span></button>
             <PersonaMenu open={menu === 'persona'} onClose={() => setMenu(null)} />
           </div>
           <IconButton icon={LogOut} label="Sign out" onClick={() => { signOut(); nav('/login') }} />
         </header>
-        <main className="content" id="main"><ErrorBoundary key={loc.pathname}><Outlet /></ErrorBoundary></main>
-        {assistant && <Assistant onClose={() => setAssistant(false)} />}
+        <main className="content" id="main"><ErrorBoundary key={loc.pathname}><div className="page-enter"><Outlet /></div></ErrorBoundary></main>
       </div>
       {cmd && <CommandBar voice={cmd.voice} onClose={() => setCmd(null)} setTheme={setTheme} />}
-      {guide && <DemoGuide onClose={() => setGuide(false)} />}
+      <Assistant open={assistant} onOpen={() => setAssistant(true)} onClose={() => setAssistant(false)} />
     </div>
   )
 }

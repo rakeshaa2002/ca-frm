@@ -1,8 +1,9 @@
 // Tasks & compliance (blueprint §7, §15 POST /api/tasks/{id}/transition, §18 "Approval workflow").
 import { fail } from '../../domain/errors.js'
 import { requirePerm, requireEntity, can, LEVELS } from '../../domain/rbac.js'
-import { transition as applyTransition, recordClientApproval, reassign as doReassign } from '../../domain/tasks.js'
+import { transition as applyTransition, approveTask as applyApproveTask, moveStatus as applyMoveStatus, recordClientApproval, reassign as doReassign } from '../../domain/tasks.js'
 import { assignmentWarnings } from '../../domain/people.js'
+import { OPEN_REQ } from '../../domain/documents.js'
 import { invoiceTotals, SAC } from '../../domain/billing.js'
 import { addDays } from '../../lib/dates.js'
 import { uid } from '../../lib/rng.js'
@@ -64,6 +65,35 @@ export function workApi(ctx) {
         return done(t.status, { target: { type: 'task', id: t.id, label: t.title }, entityId: t.entityId, summary: `${t.title} — ${action.replace('_', ' ')}${lvl}${opts.comment ? `: “${opts.comment}”` : ''}${opts.ackRef ? ` · ${t.evidenceLabel} ${opts.ackRef}` : ''}`, before, after: { status: t.status, level: t.chain[t.level] || null } })
       })
     },
+    approveTask(actorId, taskId, opts = {}) {
+      return tx(actorId, 'task.approve', (d, u) => {
+        const t = getTask(d, taskId)
+        requireEntity(d, u, t.entityId)
+        const before = { status: t.status, level: t.chain[t.level] || null, count: (t.approvals || []).length }
+        applyApproveTask(t, u, { ...opts, now: now() })
+        afterTransition(d, t, u, 'approve')
+        const newlyApproved = (t.approvals || []).slice(before.count)
+        const highest = newlyApproved.at(-1)?.level || before.level
+        const lvl = highest && LEVELS[highest] ? ` (${LEVELS[highest].label})` : ''
+        return done(t.status, { target: { type: 'task', id: t.id, label: t.title }, entityId: t.entityId, summary: `${t.title} — approved${lvl}${opts.comment ? `: “${opts.comment}”` : ''}`, before: { status: before.status, level: before.level }, after: { status: t.status, level: t.chain[t.level] || null } })
+      })
+    },
+    moveStatus(actorId, taskId, targetStatus, opts = {}) {
+      return tx(actorId, 'task.move', (d, u) => {
+        const t = getTask(d, taskId)
+        requireEntity(d, u, t.entityId)
+        if (t.status === 'not_started' && ['in_progress', 'waiting_client', 'ready_for_review'].includes(targetStatus) && t.dependsOn?.length) {
+          const open = t.dependsOn.map((id) => d.tasks.find((x) => x.id === id)).filter((x) => x && !['filed', 'completed', 'archived'].includes(x.status))
+          if (open.length) fail('BLOCKED', `Waiting for: ${open.map((x) => x.title).join(', ')}`)
+        }
+        const before = { status: t.status, level: t.chain[t.level] || null }
+        const docRequests = d.docRequests.filter((r) => t.docRequestIds.includes(r.id))
+        applyMoveStatus(t, targetStatus, u, { ...opts, now: now(), docRequests })
+        const derivedAction = targetStatus === 'approved' ? 'approve' : targetStatus === 'changes_requested' ? 'request_changes' : targetStatus
+        afterTransition(d, t, u, derivedAction)
+        return done(t.status, { target: { type: 'task', id: t.id, label: t.title }, entityId: t.entityId, summary: `${t.title} — moved ${before.status.replace('_', ' ')} → ${t.status.replace('_', ' ')}${opts.comment ? `: “${opts.comment}”` : ''}${opts.ackRef ? ` · ${t.evidenceLabel} ${opts.ackRef}` : ''}`, before, after: { status: t.status, level: t.chain[t.level] || null } })
+      })
+    },
     toggleChecklist(actorId, taskId, itemId) {
       return tx(actorId, 'task.checklist', (d, u) => {
         const t = getTask(d, taskId)
@@ -106,16 +136,60 @@ export function workApi(ctx) {
         return done({ ok: true, warnings }, { target: { type: 'task', id: t.id }, entityId: t.entityId, summary: `${t.title} reassigned ${nameOf(d, from)} → ${nameOf(d, toUserId)}`, before: { assigneeId: from }, after: { assigneeId: toUserId } })
       })
     },
-    create(actorId, { entityId, templateId, title, dueDate, assigneeId, statutoryDue = null }) {
+    create(actorId, { entityId, templateId, title, dueDate, assigneeId, statutoryDue = null, priority = 'normal', fileReceivedOn = null, allocatedOn = null }) {
       return tx(actorId, 'task.create', (d, u) => {
         requirePerm(u, 'tasks.assign', 'create tasks')
         const e = ent(d, entityId) || fail('NOT_FOUND', 'Client not found')
         if (!TEMPLATES[templateId]) fail('VALIDATION', 'Pick a task template')
         const g = d.engagements.find((x) => x.entityId === entityId)
         const team = { ...(g?.team || {}), preparer: assigneeId || g?.team?.preparer || u.id }
-        const t = newTask(d, { entity: e, engagement: g, templateId, title, team, dueDate: dueDate || addDays(today(), 7), statutoryDue, now: now(), createdBy: u.id })
+        const t = newTask(d, { entity: e, engagement: g, templateId, title, team, dueDate: dueDate || addDays(today(), 7), statutoryDue, priority, fileReceivedOn: fileReceivedOn || null, allocatedOn: allocatedOn || null, now: now(), createdBy: u.id })
         notify(d, t.assigneeId, { type: 'task', title: `New task: ${t.title}`, body: e.tradeName, link: `/work/task/${t.id}` })
         return done(t.id, { target: { type: 'task', id: t.id }, entityId, summary: `Task created: ${t.title}` })
+      })
+    },
+    update(actorId, taskId, patch = {}) {
+      return tx(actorId, 'task.update', (d, u) => {
+        const t = getTask(d, taskId)
+        requireEntity(d, u, t.entityId)
+        if (!(can(u, 'tasks.assign') || t.assigneeId === u.id)) fail('FORBIDDEN', 'You cannot edit this task')
+        if (patch.title !== undefined) {
+          const nextTitle = String(patch.title).trim()
+          if (!nextTitle) fail('VALIDATION', 'Task title is required')
+          t.title = nextTitle
+        }
+        if (patch.priority !== undefined && ['high', 'medium', 'normal', 'low'].includes(patch.priority)) t.priority = patch.priority
+        if (patch.dueDate !== undefined && patch.dueDate) {
+          if (t.statutoryDue && t.statutory) t.statutoryDue = patch.dueDate
+          else t.dueDate = patch.dueDate
+        }
+        if (patch.fileReceivedOn !== undefined) t.fileReceivedOn = patch.fileReceivedOn || null
+        if (patch.allocatedOn !== undefined) t.allocatedOn = patch.allocatedOn || null
+        if (patch.completedOn !== undefined) t.completedOn = patch.completedOn || null
+        if (patch.assigneeId !== undefined && patch.assigneeId && patch.assigneeId !== t.assigneeId) {
+          requirePerm(u, 'tasks.assign', 'reassign work')
+          doReassign(t, patch.assigneeId, u, { now: now(), reason: 'Updated from task list' })
+          notify(d, patch.assigneeId, { type: 'task', title: `Assigned to you: ${t.title}`, body: `${ent(d, t.entityId)?.tradeName} · by ${u.name}`, link: `/work/task/${t.id}` })
+        }
+        if (patch.status !== undefined && patch.status !== t.status) {
+          const docRequests = d.docRequests.filter((r) => t.docRequestIds.includes(r.id))
+          if (patch.status === 'approved' && can(u, 'tasks.approve')) applyApproveTask(t, u, { comment: patch.comment || '', now: now() })
+          else applyMoveStatus(t, patch.status, u, { comment: patch.comment || '', ackRef: patch.ackRef || '', now: now(), docRequests })
+          afterTransition(d, t, u, patch.status === 'approved' ? 'approve' : patch.status === 'changes_requested' ? 'request_changes' : patch.status)
+        }
+        return done(t.id, { target: { type: 'task', id: t.id, label: t.title }, entityId: t.entityId, summary: `Updated task: ${t.title}` })
+      })
+    },
+    remove(actorId, taskId) {
+      return tx(actorId, 'task.delete', (d, u) => {
+        requirePerm(u, 'tasks.assign', 'delete tasks')
+        const idx = d.tasks.findIndex((t) => t.id === taskId)
+        if (idx < 0) fail('NOT_FOUND', 'Task not found')
+        const t = d.tasks[idx]
+        requireEntity(d, u, t.entityId)
+        d.tasks.splice(idx, 1)
+        for (const o of d.obligations) if (o.taskId === taskId) o.taskId = null
+        return done(true, { target: { type: 'task', id: taskId, label: t.title }, entityId: t.entityId, summary: `Deleted task: ${t.title}` })
       })
     },
     // Client approval recorded by staff (e.g. signed email) — the portal path uses portal.approveFiling
@@ -140,6 +214,37 @@ export function workApi(ctx) {
         const t = ob.taskId && d.tasks.find((x) => x.id === ob.taskId)
         if (t) { t.statutoryDue = dueDate; t.events.push({ id: uid('ev'), at: now(), by: u.id, type: 'override', comment: `Statutory due date ${before} → ${dueDate}: ${reason}` }) }
         return done(true, { target: { type: 'obligation', id: obligationId, label: `${ob.name} ${ob.period.label}` }, entityId: ob.entityId, summary: `Due date override ${before} → ${dueDate} — ${reason}`, before: { dueDate: before }, after: { dueDate } })
+      })
+    },
+    // A filing that does not apply to this client for this period (e.g. no TDS deducted, turnover below a limit).
+    // Allowed only before work starts: its task is archived and client reminders stop. Reversible.
+    setApplicable(actorId, obligationId, applicable, reason = '') {
+      return tx(actorId, 'compliance.applicability', (d, u) => {
+        requirePerm(u, 'compliance.override', 'mark filings as not applicable')
+        const ob = d.obligations.find((o) => o.id === obligationId) || fail('NOT_FOUND', 'Obligation not found')
+        requireEntity(d, u, ob.entityId)
+        const t = ob.taskId ? d.tasks.find((x) => x.id === ob.taskId) : null
+        const label = `${ob.name} ${ob.period.label}`
+        const target = { type: 'obligation', id: ob.id, label }
+        const log = (from, to, comment) => { t.status = to; t.events.push({ id: uid('ev'), at: now(), by: u.id, type: 'status', from, to, comment }) }
+        if (!applicable) {
+          if (ob.status === 'na') fail('INVALID_TRANSITION', 'Already marked not applicable')
+          if (ob.status !== 'open' || ['filed', 'completed', 'archived'].includes(t?.status)) fail('INVALID_TRANSITION', 'This filing is already closed')
+          if (t && t.status !== 'not_started') fail('CONFLICT', 'Work has already started on this filing')
+          if (!reason?.trim()) fail('VALIDATION', 'Say why this filing does not apply')
+          const why = reason.trim()
+          // stop reminding the client for documents that are no longer needed
+          const requests = t ? d.docRequests.filter((r) => r.taskId === t.id && OPEN_REQ.includes(r.status)).map((r) => ({ id: r.id, status: r.status })) : []
+          for (const r of d.docRequests) if (requests.some((q) => q.id === r.id)) r.status = 'expired'
+          ob.status = 'na'; ob.na = { reason: why, by: u.id, at: now(), archivedTask: !!t, requests }
+          if (t) log('not_started', 'archived', `Not applicable: ${why}`)
+          return done(true, { target, entityId: ob.entityId, summary: `${label} marked not applicable — ${why}`, before: { status: 'open' }, after: { status: 'na' } })
+        }
+        if (ob.status !== 'na') fail('INVALID_TRANSITION', 'This filing is not marked not applicable')
+        if (t && ob.na?.archivedTask && t.status === 'archived') log('archived', 'not_started', 'Applies again')
+        for (const q of ob.na?.requests || []) { const r = d.docRequests.find((z) => z.id === q.id); if (r?.status === 'expired') r.status = q.status }
+        ob.status = 'open'; delete ob.na
+        return done(true, { target, entityId: ob.entityId, summary: `${label} applies again`, before: { status: 'na' }, after: { status: 'open' } })
       })
     },
   }

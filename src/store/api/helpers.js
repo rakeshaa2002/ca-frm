@@ -19,13 +19,13 @@ export function createEngagement(d, entity, service, { fee, team, partnerId, now
   if (!entity.services.includes(service)) entity.services.push(service)
   return g
 }
-export function newTask(d, { entity, engagement, templateId, title, team, dueDate, statutoryDue = null, now, dependsOn = [], obligation = null, period = '', createdBy = 'system', comment = '' }) {
+export function newTask(d, { entity, engagement, templateId, title, team, dueDate, statutoryDue = null, priority = 'normal', fileReceivedOn = null, allocatedOn = null, now, dependsOn = [], obligation = null, period = '', createdBy = 'system', comment = '' }) {
   const tpl = TEMPLATES[templateId]
   const id = uid('t')
   const t = {
     id, title: title || tpl.name, entityId: entity.id, engagementId: engagement?.id || null, obligationId: obligation?.id || null, templateId, category: tpl.category,
     statutory: tpl.statutory !== false, status: 'not_started', assigneeId: team.preparer, reviewers: { senior: team.senior, manager: team.manager, ca: team.approver },
-    chain: tpl.chain, level: 0, approvals: [], dueDate, statutoryDue, priority: 'normal', estHours: tpl.estHours, evidenceLabel: tpl.evidenceLabel || '', portal: tpl.portal || '',
+    chain: tpl.chain, level: 0, approvals: [], dueDate, statutoryDue, priority, fileReceivedOn, allocatedOn, estHours: tpl.estHours, evidenceLabel: tpl.evidenceLabel || '', portal: tpl.portal || '',
     checklist: tpl.checklist.map((c, i) => ({ id: `${id}_c${i}`, text: c.text, ...(c.required ? { required: true } : {}), done: false })),
     docRequestIds: [], clientApprovalRequired: !!tpl.clientApproval, clientApproval: null, ackRef: '', filedAt: null, filedBy: null,
     events: [{ id: uid('ev'), at: now, by: createdBy, type: 'created', comment: comment || (obligation ? `Auto-generated from rule ${obligation.ruleCode} (${obligation.ruleVersion})` : `Created from ${engagement?.name || 'template'}`) }],

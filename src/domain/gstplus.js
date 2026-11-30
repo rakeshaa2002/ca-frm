@@ -41,7 +41,7 @@ export function gstReadiness(db, entityId, month, today) {
   const tasks = db.tasks.filter((t) => t.entityId === entityId && /GSTR-(1|3B)/.test(t.title) && t.title.includes(fmtMonth(month)))
   const t3b = tasks.find((t) => t.title.includes('3B'))
   add('review', 'Return reviewed and client approval obtained', !!t3b && ['approved', 'filed'].includes(t3b.status), t3b ? `GSTR-3B task: ${t3b.status.replace(/_/g, ' ')}${t3b.clientApproval ? ` · client ${t3b.clientApproval}` : ''}` : 'no GSTR-3B task for this month', t3b ? `/work/task/${t3b.id}` : '/work')
-  const obs = db.obligations.filter((o) => o.entityId === entityId && o.category === 'GST' && o.period?.key === month)
+  const obs = db.obligations.filter((o) => o.status !== 'na' && o.entityId === entityId && o.category === 'GST' && o.period?.key === month)
   const filed = obs.filter((o) => obligationState(o, o.taskId && db.tasks.find((t) => t.id === o.taskId), today) === 'filed').length
   const due = obs.map((o) => effectiveDue(o)).sort()[0]
   const score = items.filter((i) => i.ok).length / (items.length || 1)

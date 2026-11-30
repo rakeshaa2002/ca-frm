@@ -3,10 +3,19 @@ import { store, api } from './index.js'
 import { bindActor } from './api/index.js'
 import { todayIso } from '../lib/dates.js'
 
-// Re-render on any store change; components read derived data through useMemo keyed on rev.
+// The store changes its state in place, so `db` is a fresh top-level view for every revision: useMemo(…, [db])
+// then recalculates after each change. Keyed on the source too, because a failed transaction swaps the state
+// back without a new revision. Never write to this view; change data through the API.
+let view = { rev: -1, source: null, db: null }
+function currentView(rev) {
+  const source = store.get()
+  if (view.rev !== rev || view.source !== source) view = { rev, source, db: { ...source } }
+  return view.db
+}
+// Re-render on any store change.
 export function useDb() {
   const rev = useSyncExternalStore(store.subscribe, store.rev)
-  return { db: store.get(), rev }
+  return { db: currentView(rev), rev }
 }
 export const useToday = () => todayIso()
 

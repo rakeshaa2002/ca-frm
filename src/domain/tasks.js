@@ -19,6 +19,7 @@ export const TASK_STATUS = {
   archived: { label: 'Archived', tone: 'neutral' },
 }
 export const BOARD_COLUMNS = ['not_started', 'in_progress', 'waiting_client', 'ready_for_review', 'changes_requested', 'approved', 'filed']
+export const KANBAN_COLUMNS = ['not_started', 'in_progress', 'waiting_client', 'blocked', 'ready_for_review', 'changes_requested', 'approved', 'filed']
 export const DONE = ['filed', 'completed', 'archived']
 export const isOpen = (t) => !DONE.includes(t.status)
 export const isOverdue = (t, today) => isOpen(t) && !!t.dueDate && t.dueDate < today
@@ -53,6 +54,107 @@ function canReview(task, user) {
 }
 const isAssignee = (task, user) => task.assigneeId === user.id
 const canActForAssignee = (task, user) => isAssignee(task, user) || can(user, 'tasks.assign')
+
+export function canApproveTask(task, user) {
+  if (!user || !can(user, 'tasks.approve')) return { ok: false, why: 'Only managers and partners can approve tasks' }
+  if (DONE.includes(task.status)) return { ok: false, why: 'Finished work cannot be approved' }
+  if (task.status === 'approved') return { ok: false, why: 'Task is already approved' }
+  if (user.id === task.assigneeId) return { ok: false, why: 'Maker-checker: you prepared this work' }
+  if ((task.approvals || []).some((a) => a.by === user.id)) return { ok: false, why: 'You already approved an earlier level' }
+  const lvl = task.status === 'ready_for_review' ? task.chain?.[task.level] : task.chain?.[0]
+  if (lvl && LEVELS[lvl] && !LEVELS[lvl].roles.includes(user.role)) return { ok: false, why: `${LEVELS[lvl].label} needs ${LEVELS[lvl].roles.join(' / ')}` }
+  return { ok: true }
+}
+
+export function approveTask(task, user, { comment = '', now = Date.now() } = {}) {
+  const check = canApproveTask(task, user)
+  if (!check.ok) fail(check.why.startsWith('Maker-checker') ? 'MAKER_CHECKER' : 'FORBIDDEN', check.why)
+  const from = task.status
+  if (from !== 'ready_for_review') {
+    task.level = 0
+    task.approvals = []
+    task.blockedReason = ''
+    task.status = 'ready_for_review'
+    task.events.push(ev(user.id, 'status', { from, to: 'ready_for_review', comment }, now))
+  }
+  const chain = task.chain || []
+  while (task.level < chain.length && LEVELS[chain[task.level]]?.roles.includes(user.role)) {
+    const lvl = chain[task.level]
+    task.approvals = [...(task.approvals || []), { level: lvl, by: user.id, at: now }]
+    task.events.push(ev(user.id, 'level_approved', { level: lvl, comment }, now))
+    task.level += 1
+  }
+  if (task.level >= chain.length) {
+    if (task.clientApprovalRequired) task.clientApproval = 'pending'
+    task.status = 'approved'
+    const e = ev(user.id, 'status', { from: 'ready_for_review', to: 'approved', comment }, now)
+    task.events.push(e)
+    return e
+  }
+  return task.events.at(-1)
+}
+
+export function moveStatus(task, targetStatus, user, { comment = '', ackRef = '', evidenceDocId = null, now = Date.now(), docRequests = [] } = {}) {
+  const from = task.status
+  if (DONE.includes(from)) fail('IMMUTABLE', 'Finished work is locked')
+  if (from === targetStatus || (targetStatus === 'filed' && (from === 'filed' || from === 'completed'))) fail('INVALID_TRANSITION', 'Task is already in this status')
+  const pushStatus = (to, extra = {}) => { task.status = to; const e = ev(user.id, 'status', { from, to, comment, ...extra }, now); task.events.push(e); return e }
+  const mine = canActForAssignee(task, user)
+
+  switch (targetStatus) {
+    case 'not_started':
+      if (!mine && !(from === 'approved' && can(user, 'tasks.approve'))) fail('FORBIDDEN', 'Only the assignee or a manager can move this task back')
+      if (from === 'approved' && !can(user, 'tasks.approve')) fail('FORBIDDEN', 'Only managers or partners can reopen approved work')
+      task.blockedReason = ''; task.level = 0; task.approvals = []; task.clientApproval = null
+      return pushStatus('not_started')
+    case 'in_progress':
+      if (from === 'not_started') return transition(task, 'start', user, { comment, now, docRequests })
+      if (['waiting_client', 'blocked', 'changes_requested'].includes(from)) return transition(task, 'resume', user, { comment, now, docRequests })
+      if (from === 'ready_for_review' && !(mine || can(user, 'tasks.review') || can(user, 'tasks.approve'))) fail('FORBIDDEN', 'Only the assignee or a reviewer can move this back to In progress')
+      if (from === 'approved' && !can(user, 'tasks.approve')) fail('FORBIDDEN', 'Only managers or partners can reopen approved work')
+      task.blockedReason = ''; task.level = 0; task.approvals = []; task.clientApproval = null
+      return pushStatus('in_progress')
+    case 'waiting_client':
+      if (from === 'in_progress') return transition(task, 'wait_client', user, { comment, now, docRequests })
+      if (!mine && !(from === 'ready_for_review' && (can(user, 'tasks.review') || can(user, 'tasks.approve')))) fail('FORBIDDEN', 'Only the assignee or a manager can change this status')
+      if (from === 'approved' && !can(user, 'tasks.approve')) fail('FORBIDDEN', 'Only managers or partners can move approved work')
+      task.blockedReason = ''; task.level = 0; task.approvals = []; task.clientApproval = null
+      return pushStatus('waiting_client')
+    case 'blocked':
+      if (from === 'in_progress') return transition(task, 'block', user, { comment, now, docRequests })
+      if (!mine && !(from === 'ready_for_review' && (can(user, 'tasks.review') || can(user, 'tasks.approve')))) fail('FORBIDDEN', 'Only the assignee or a manager can mark this blocked')
+      if (from === 'approved' && !can(user, 'tasks.approve')) fail('FORBIDDEN', 'Only managers or partners can block approved work')
+      if (!comment.trim()) fail('VALIDATION', 'Say what is blocking the work')
+      task.blockedReason = comment; task.level = 0; task.approvals = []; task.clientApproval = null
+      return pushStatus('blocked')
+    case 'ready_for_review':
+      if (from === 'approved') {
+        if (!can(user, 'tasks.approve')) fail('FORBIDDEN', 'Only managers or partners can reopen approved work')
+        task.level = 0; task.approvals = []; task.clientApproval = null
+        return pushStatus('ready_for_review', { level: task.chain?.[0] })
+      }
+      if (!mine) fail('FORBIDDEN', 'Only the assignee or a manager can submit for review')
+      task.blockedReason = ''; task.level = 0; task.approvals = []
+      if (!task.chain?.length) { if (task.clientApprovalRequired) task.clientApproval = 'pending'; return pushStatus('approved') }
+      return pushStatus('ready_for_review', { level: task.chain[0] })
+    case 'changes_requested':
+      if (from === 'ready_for_review') return transition(task, 'request_changes', user, { comment, now, docRequests })
+      if (from === 'approved' && can(user, 'tasks.approve') && user.id !== task.assigneeId) {
+        if (!comment.trim()) fail('VALIDATION', 'Add a comment so the assignee knows what to change')
+        task.approvals = []; task.level = 0; task.clientApproval = null
+        return pushStatus('changes_requested')
+      }
+      fail('INVALID_TRANSITION', 'Move the task to Ready for review before requesting changes')
+    case 'approved':
+      if (can(user, 'tasks.approve')) return approveTask(task, user, { comment, now })
+      return transition(task, 'approve', user, { comment, now, docRequests })
+    case 'filed':
+    case 'completed':
+      return transition(task, task.statutory ? 'file' : 'complete', user, { ackRef, evidenceDocId, comment, now, docRequests })
+    default:
+      return fail('INVALID_TRANSITION', `Unknown status ${targetStatus}`)
+  }
+}
 
 // Actions the given user can see on a task, with disabled reasons (UI renders them; service re-checks).
 export function availableActions(task, user, { docRequests = [] } = {}) {

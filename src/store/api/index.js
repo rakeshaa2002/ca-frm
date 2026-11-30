@@ -1,6 +1,7 @@
 // Service facade mirroring the blueprint's REST contract (§15). In production each method becomes an
 // HTTP endpoint; the business rules stay in src/domain and are enforced server-side.
 import { makeCtx } from '../ctx.js'
+import { syncRoles } from '../../domain/rbac.js'
 import { leadsApi } from './leads.js'
 import { workApi } from './work.js'
 import { docsApi } from './docs.js'
@@ -16,6 +17,8 @@ import { practiceApi } from './practice.js'
 
 export function createApi(store, opts = {}) {
   const ctx = makeCtx(store, opts)
+  syncRoles(store.get()?.roles)
+  store.subscribe(() => syncRoles(store.get()?.roles))
   const admin = adminApi(ctx)
   return {
     ctx,
@@ -26,7 +29,7 @@ export function createApi(store, opts = {}) {
 }
 
 // Returns the same API with the acting user pre-filled for actor-first methods.
-const NO_ACTOR = new Set(['createPublic', 'finishScan', 'runNudges', 'openLink', 'sendOtp', 'verifyOtp', 'needsMfa', 'login', 'switchTo', 'canManage', 'canReveal', 'canApproveLeave', 'lastSeen', 'runScheduled'])
+const NO_ACTOR = new Set(['createPublic', 'finishScan', 'runNudges', 'openLink', 'sendOtp', 'verifyOtp', 'needsMfa', 'login', 'switchTo', 'canManage', 'canReveal', 'canApproveLeave', 'canManageAssets', 'lastSeen', 'runScheduled'])
 export function bindActor(api, actorId) {
   const out = {}
   for (const [k, group] of Object.entries(api)) {

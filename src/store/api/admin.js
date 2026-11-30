@@ -1,7 +1,7 @@
 // Admin: branding, website CMS, support access, backups/restore drill, data export (portability),
 // session/MFA and notifications (blueprint §1, §13, §16).
 import { fail } from '../../domain/errors.js'
-import { requirePerm, can, STAFF_ROLES } from '../../domain/rbac.js'
+import { requirePerm, can, STAFF_ROLES, ROLES, BASE_ROLES, ALL_PERMS, ROLE_SCOPES, PARTNER_LOCKED_PERMS, PARTNER_ONLY_PERMS, cloneRoles, syncRoles } from '../../domain/rbac.js'
 import { recordClientApproval } from '../../domain/tasks.js'
 import { uid, hashStr } from '../../lib/rng.js'
 import { maskPhone } from '../../lib/format.js'
@@ -15,7 +15,7 @@ export const checksum = (obj) => {
 const countsOf = (d) => ({ entities: d.entities.length, tasks: d.tasks.length, journals: d.books.journals.length, documents: d.documents.length, invoices: d.invoices.length, leads: d.leads.length })
 
 export function adminApi(ctx) {
-  const { tx, done, now, notify, comm } = ctx
+  const { tx, done, now, today, notify, comm } = ctx
   return {
     session: {
       mfaHint: DEMO_MFA,
@@ -137,6 +137,58 @@ export function adminApi(ctx) {
         return done(true, { target: { type: 'user', id: t.id, label: t.name }, summary: `${t.name} moved to ${d.firm.branches.find((b) => b.id === branchId).name}`, before: { branchId: before }, after: { branchId } })
       })
     },
+    addUser(actorId, { name, email, phone = '', role = 'article', title = '', team = '', managerId = null, branchId = '', mfa = false } = {}) {
+      return tx(actorId, 'users.create', (d, u) => {
+        requirePerm(u, 'settings.users', 'add staff')
+        const cleanName = String(name || '').trim()
+        const cleanEmail = String(email || '').trim().toLowerCase()
+        if (!cleanName) fail('VALIDATION', 'Staff name is required')
+        if (!cleanEmail || !cleanEmail.includes('@')) fail('VALIDATION', 'Enter a valid work email')
+        if (d.users.some((x) => (x.email || '').toLowerCase() === cleanEmail)) fail('DUPLICATE', 'A user with this email already exists')
+        if (!STAFF_ROLES.includes(role)) fail('VALIDATION', 'Unknown role')
+        if (role === 'partner' && u.role !== 'partner') fail('FORBIDDEN', 'Only a partner can create a partner account')
+        const defaultBranch = d.firm.branches[0]?.id || 'br_blr'
+        const chosenBranch = branchId || defaultBranch
+        if (!d.firm.branches.some((b) => b.id === chosenBranch)) fail('VALIDATION', 'Unknown branch')
+        let validManager = null
+        if (managerId) {
+          const mgr = d.users.find((x) => x.id === managerId && !['client', 'support'].includes(x.role) && x.active !== false)
+          if (!mgr) fail('VALIDATION', 'Unknown reporting manager')
+          validManager = mgr.id
+        }
+        const defaultTeam = ['hr', 'admin', 'billing'].includes(role) ? 'Admin' : role === 'partner' ? 'Leadership' : role === 'ca' ? 'Audit' : 'Tax'
+        const enforceMfa = !!d.settings.security?.mfaRoles?.includes(role)
+        const staff = {
+          id: uid('u'),
+          name: cleanName,
+          role,
+          title: String(title || '').trim() || ROLES[role].label,
+          team: String(team || '').trim() || defaultTeam,
+          managerId: validManager,
+          skills: [],
+          costRate: 0,
+          billRate: 0,
+          joinedOn: today(),
+          email: cleanEmail,
+          phone: String(phone || '').trim(),
+          active: true,
+          status: 'active',
+          mfa: enforceMfa || !!mfa,
+          capacity: 8,
+          branchId: chosenBranch,
+          leaveBalance: { casual: 12, earned: 18, sick: 7 },
+        }
+        d.users.push(staff)
+        if (validManager && validManager !== u.id) {
+          notify(d, validManager, { type: 'security', title: `New team member: ${staff.name}`, body: ROLES[role].short, link: '/people' })
+        }
+        return done(staff.id, {
+          target: { type: 'user', id: staff.id, label: staff.name },
+          summary: `Added staff: ${staff.name} (${ROLES[role].short})`,
+          after: { name: staff.name, email: staff.email, role, branchId: chosenBranch, managerId: validManager, mfa: staff.mfa },
+        })
+      })
+    },
     // Role / reporting-line / MFA changes for staff accounts — audited with before/after.
     updateUser(actorId, userId, patch) {
       return tx(actorId, 'users.update', (d, u) => {
@@ -152,6 +204,103 @@ export function adminApi(ctx) {
         if (!Object.keys(after).length) return done(false, { summary: 'No change' })
         notify(d, t.id, { type: 'security', title: 'Your account was updated', body: Object.keys(after).join(', '), link: '/' })
         return done(true, { target: { type: 'user', id: t.id, label: t.name }, summary: `User ${t.name} updated: ${Object.entries(after).map(([k, v]) => `${k} → ${v}`).join(', ')}`, before, after })
+      })
+    },
+    createRole(actorId, { label, short = '', scope = 'assigned', perms = [], copyFrom = '' } = {}) {
+      return tx(actorId, 'roles.create', (d, u) => {
+        requirePerm(u, 'settings.users', 'create roles')
+        const cleanLabel = String(label || '').trim()
+        if (!cleanLabel) fail('VALIDATION', 'Role name is required')
+        d.roles ||= cloneRoles(ROLES)
+        if (Object.values(d.roles).some((r) => r.label.toLowerCase() === cleanLabel.toLowerCase())) {
+          fail('DUPLICATE', 'A role with this name already exists')
+        }
+        const baseSlug = cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'custom_role'
+        let key = baseSlug
+        let n = 2
+        while (d.roles[key] || ['client', 'support', 'system'].includes(key)) { key = `${baseSlug}_${n++}` }
+        const cleanShort = String(short || '').trim() || cleanLabel.slice(0, 20)
+        if (!ROLE_SCOPES.some(([k]) => k === scope)) fail('VALIDATION', 'Unknown data scope')
+        if (scope === 'firm' && u.role !== 'partner') fail('FORBIDDEN', 'Only a partner can grant firm-wide scope')
+        const seedPerms = Array.isArray(perms) && perms.length ? perms : copyFrom && (d.roles[copyFrom] || ROLES[copyFrom]) ? (d.roles[copyFrom] || ROLES[copyFrom]).perms : []
+        const cleanPerms = [...new Set(seedPerms.filter((p) => ALL_PERMS.includes(p) && !['portal.use', 'support.console'].includes(p)))]
+        if (u.role !== 'partner' && cleanPerms.some((p) => PARTNER_ONLY_PERMS.includes(p))) {
+          fail('FORBIDDEN', 'Only a partner can grant administrative permissions')
+        }
+        d.roles[key] = { label: cleanLabel, short: cleanShort, scope, perms: cleanPerms, custom: true }
+        syncRoles(d.roles)
+        return done(key, {
+          target: { type: 'role', id: key, label: cleanLabel },
+          summary: `Added role: ${cleanLabel} (${cleanPerms.length} permissions)`,
+          after: { label: cleanLabel, short: cleanShort, scope, perms: cleanPerms },
+        })
+      })
+    },
+    updateRole(actorId, roleKey, patch = {}) {
+      return tx(actorId, 'roles.update', (d, u) => {
+        requirePerm(u, 'settings.users', 'manage roles and permissions')
+        d.roles ||= cloneRoles(ROLES)
+        const cur = d.roles[roleKey]
+        if (!cur) fail('NOT_FOUND', 'Role not found')
+        if (['client', 'support'].includes(roleKey)) fail('FORBIDDEN', 'System portal roles cannot be modified')
+        if (roleKey === 'partner' && u.role !== 'partner') fail('FORBIDDEN', 'Only a partner can edit the partner role')
+        const nextLabel = 'label' in patch ? String(patch.label || '').trim() : cur.label
+        if (!nextLabel) fail('VALIDATION', 'Role name is required')
+        if (Object.entries(d.roles).some(([k, r]) => k !== roleKey && r.label.toLowerCase() === nextLabel.toLowerCase())) {
+          fail('DUPLICATE', 'A role with this name already exists')
+        }
+        const nextShort = 'short' in patch ? (String(patch.short || '').trim() || nextLabel.slice(0, 20)) : cur.short
+        const nextScope = 'scope' in patch ? patch.scope : cur.scope
+        if (!ROLE_SCOPES.some(([k]) => k === nextScope)) fail('VALIDATION', 'Unknown data scope')
+        if (nextScope === 'firm' && nextScope !== cur.scope && u.role !== 'partner') fail('FORBIDDEN', 'Only a partner can grant firm-wide scope')
+        const nextPerms = 'perms' in patch
+          ? [...new Set((patch.perms || []).filter((p) => ALL_PERMS.includes(p) && !['portal.use', 'support.console'].includes(p)))]
+          : [...cur.perms]
+        if (roleKey === 'partner') {
+          for (const p of PARTNER_LOCKED_PERMS) if (!nextPerms.includes(p)) nextPerms.push(p)
+        }
+        const added = nextPerms.filter((p) => !cur.perms.includes(p))
+        const removed = cur.perms.filter((p) => !nextPerms.includes(p))
+        if (u.role !== 'partner' && [...added, ...removed].some((p) => PARTNER_ONLY_PERMS.includes(p))) {
+          fail('FORBIDDEN', 'Only a partner can change administrative permissions')
+        }
+        if (nextLabel === cur.label && nextShort === cur.short && nextScope === cur.scope && !added.length && !removed.length) {
+          return done(false, { summary: 'No role changes' })
+        }
+        const before = { label: cur.label, short: cur.short, scope: cur.scope, perms: [...cur.perms] }
+        d.roles[roleKey] = {
+          ...cur,
+          label: nextLabel,
+          short: nextShort,
+          scope: nextScope,
+          perms: nextPerms,
+          ...(BASE_ROLES[roleKey] ? { system: true } : { custom: true }),
+        }
+        syncRoles(d.roles)
+        const parts = []
+        if (nextLabel !== cur.label) parts.push(`renamed to ${nextLabel}`)
+        if (nextScope !== cur.scope) parts.push(`scope → ${nextScope}`)
+        if (added.length) parts.push(`granted ${added.join(', ')}`)
+        if (removed.length) parts.push(`removed ${removed.join(', ')}`)
+        return done(true, {
+          target: { type: 'role', id: roleKey, label: nextLabel },
+          summary: `Updated role ${cur.short}: ${parts.join('; ')}`,
+          before,
+          after: { label: nextLabel, short: nextShort, scope: nextScope, perms: nextPerms },
+        })
+      })
+    },
+    deleteRole(actorId, roleKey) {
+      return tx(actorId, 'roles.delete', (d, u) => {
+        requirePerm(u, 'settings.users', 'delete roles')
+        d.roles ||= cloneRoles(ROLES)
+        const cur = d.roles[roleKey]
+        if (!cur) fail('NOT_FOUND', 'Role not found')
+        if (BASE_ROLES[roleKey] || cur.system) fail('FORBIDDEN', 'Built-in roles cannot be deleted')
+        if (d.users.some((x) => x.role === roleKey)) fail('CONFLICT', 'Reassign staff off this role before deleting it')
+        delete d.roles[roleKey]
+        syncRoles(d.roles)
+        return done(true, { target: { type: 'role', id: roleKey, label: cur.label }, summary: `Deleted custom role: ${cur.label}` })
       })
     },
     // Client portal (magic link + OTP; client sees only own entity)
@@ -211,7 +360,7 @@ export function adminApi(ctx) {
           if (!text?.trim()) fail('VALIDATION', 'Message is empty')
           comm(d, { entityId: u.entityId, channel: 'portal', direction: 'in', from: u.id, body: text.trim() })
           const g = d.engagements.find((x) => x.entityId === u.entityId)
-          notify(d, g?.team?.preparer || 'u_rajiv', { type: 'message', title: `Message from ${u.name}`, body: text.slice(0, 100), link: `/clients/${u.entityId}?tab=comms` })
+          notify(d, g?.team?.preparer || 'u_rajiv', { type: 'message', title: `Message from ${u.name}`, body: text.slice(0, 100), link: `/comms?c=portal:${u.entityId}` })
           return done(true, { entityId: u.entityId, summary: 'Secure message sent from client portal' })
         })
       },

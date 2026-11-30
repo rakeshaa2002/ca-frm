@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChevronRight, ShieldAlert } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../store/hooks.js'
-import { TASK_STATUS, availableActions, riskOf, levelLabel, progressOf } from '../domain/tasks.js'
+import { TASK_STATUS, availableActions, canApproveTask, riskOf, levelLabel, progressOf } from '../domain/tasks.js'
+import { can, LEVELS } from '../domain/rbac.js'
 import { workload, nextWorkingDays } from '../domain/people.js'
 import { entityName, userName } from '../state/selectors.js'
 import { fmtWeekday, fmtShort } from '../lib/dates.js'
@@ -23,27 +24,93 @@ export function TaskRing({ task, today, size = 34 }) {
 }
 // Comment-needing actions open a small dialog; others are one click.
 export function useTaskAction() {
-  const api = useApi(); const run = useRun()
+  const api = useApi(); const run = useRun(); const { user } = useSession()
   const [pending, setPending] = useState(null)
-  const act = (task, a) => {
-    if (a.needsComment || a.needsAck) { setPending({ task, a, text: '' }); return }
-    run(() => api.work.transition(task.id, a.key), `${a.label} — ${task.title}`)
+
+  const submitPending = () => {
+    if (!pending || !pending.text.trim()) return
+    const { task, a, targetCol, text } = pending
+    let ok
+    if (a?.needsClientApproval) {
+      ok = run(() => api.work.recordClientApproval(task.id, { approved: true, evidence: text }), `Client approval recorded — ${task.title}`)
+    } else if (targetCol) {
+      const msg = targetCol === 'blocked' ? `${task.title} marked blocked` : targetCol === 'changes_requested' ? `Changes requested — ${task.title}` : `${task.title} — ${TASK_STATUS[targetCol]?.label || targetCol}`
+      ok = run(() => api.work.moveStatus(task.id, targetCol, a?.needsAck ? { ackRef: text } : { comment: text }), msg)
+    } else {
+      ok = run(() => api.work.transition(task.id, a.key, a.needsAck ? { ackRef: text } : { comment: text }), `${a.label} — done`)
+    }
+    if (ok !== undefined) setPending(null)
   }
+
+  const act = (task, a) => {
+    if (a.needsComment || a.needsAck || a.needsClientApproval) { setPending({ task, a, text: '' }); return }
+    if (a.key === 'approve_all') {
+      const next = run(() => api.work.approveTask(task.id), (res) => {
+        if (res === 'ready_for_review') {
+          const nextLvl = task.chain?.[Math.min((task.chain?.length || 1) - 1, (task.level || 0) + 1)]
+          return `Approved — forwarded to ${LEVELS[nextLvl]?.label || 'next review'}`
+        }
+        return `Approved — ${task.title}`
+      })
+      return next
+    }
+    return run(() => api.work.transition(task.id, a.key), `${a.label} — ${task.title}`)
+  }
+
+  const moveTo = (task, targetCol) => {
+    if (!task) return
+    if (task.status === targetCol || (targetCol === 'filed' && ['filed', 'completed'].includes(task.status))) return
+    if (['filed', 'completed', 'archived'].includes(task.status)) { run(() => { throw new Error('Finished work is locked') }); return }
+    if (targetCol === 'blocked') {
+      if (!(task.assigneeId === user.id || can(user, 'tasks.assign') || (task.status === 'ready_for_review' && (can(user, 'tasks.review') || can(user, 'tasks.approve'))))) {
+        run(() => { throw new Error('Only the assignee or a manager can mark this blocked') }); return
+      }
+      setPending({ task, targetCol, a: { label: 'Mark blocked', needsComment: true }, text: '' }); return
+    }
+    if (targetCol === 'changes_requested') {
+      if (!((task.status === 'ready_for_review' || (task.status === 'approved' && can(user, 'tasks.approve'))) && (can(user, 'tasks.review') || can(user, 'tasks.approve')) && task.assigneeId !== user.id)) {
+        run(() => { throw new Error(task.assigneeId === user.id ? 'Maker-checker: you prepared this work' : 'Only a reviewer can request changes on tasks in review') }); return
+      }
+      setPending({ task, targetCol, a: { label: 'Request changes', needsComment: true }, text: '' }); return
+    }
+    if (targetCol === 'filed') {
+      if (task.status !== 'approved') { run(() => { throw new Error('Approve the task before marking it filed or completed') }); return }
+      if (!(task.assigneeId === user.id || can(user, 'tasks.file'))) { run(() => { throw new Error('Your role cannot record filing') }); return }
+      if (task.clientApproval === 'pending') { run(() => { throw new Error('Client OTP approval is still pending — record client approval first') }); return }
+      if (task.statutory) { setPending({ task, targetCol, a: { label: 'Record filing', needsAck: true }, text: '' }); return }
+    }
+    run(() => api.work.moveStatus(task.id, targetCol), (res) => {
+      if (targetCol === 'approved' && res === 'ready_for_review') return 'Review level approved — awaiting final CA approval'
+      return `${task.title} → ${TASK_STATUS[res]?.label || res}`
+    })
+  }
+
   const dialog = pending && (
-    <Modal title={`${pending.a.label} — ${pending.task.title}`} onClose={() => setPending(null)} center footer={<><Button onClick={() => setPending(null)}>Cancel</Button><Button variant="primary" disabled={!pending.text.trim()} onClick={() => { const ok = run(() => api.work.transition(pending.task.id, pending.a.key, pending.a.needsAck ? { ackRef: pending.text } : { comment: pending.text }), `${pending.a.label} — done`); if (ok !== undefined) setPending(null) }}>{pending.a.label}</Button></>}>
-      <Field label={pending.a.needsAck ? `${pending.task.evidenceLabel} from the ${pending.task.portal || 'portal'}` : 'Comment (sent to the assignee)'}>
-        {pending.a.needsAck ? <input className="input mono" autoFocus value={pending.text} onChange={(e) => setPending({ ...pending, text: e.target.value })} placeholder="e.g. AA291126012345X" /> : <textarea className="textarea" autoFocus value={pending.text} onChange={(e) => setPending({ ...pending, text: e.target.value })} />}
+    <Modal title={`${pending.a.label} — ${pending.task.title}`} onClose={() => setPending(null)} center footer={<><Button onClick={() => setPending(null)}>Cancel</Button><Button variant="primary" disabled={!pending.text.trim()} onClick={submitPending}>{pending.a.label}</Button></>}>
+      <Field label={pending.a.needsClientApproval ? 'Client approval evidence (email, WhatsApp, signed note)' : pending.a.needsAck ? `${pending.task.evidenceLabel || 'Acknowledgement'} from the ${pending.task.portal || 'portal'}` : pending.targetCol === 'blocked' ? 'Blocking reason' : 'Comment (sent to the assignee)'}>
+        {pending.a.needsAck || pending.a.needsClientApproval
+          ? <input className={`input ${pending.a.needsAck ? 'mono' : ''}`} autoFocus value={pending.text} onChange={(e) => setPending({ ...pending, text: e.target.value })} placeholder={pending.a.needsClientApproval ? 'e.g. Email confirmation from client' : 'e.g. AA291126012345X'} />
+          : <textarea className="textarea" autoFocus value={pending.text} onChange={(e) => setPending({ ...pending, text: e.target.value })} />}
       </Field>
       {pending.a.needsAck && <p className="tiny faint mt-s">Filing happens on the government portal; this records the acknowledgement as evidence and locks the work.</p>}
     </Modal>
   )
-  return { act, dialog }
+  return { act, moveTo, dialog }
 }
-export function TaskLine({ task, actions = true, showClient = true, showOwner = false }) {
+export function TaskLine({ task, actions = true, showClient = true, showOwner = false, allowApprove = false }) {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
   const { act, dialog } = useTaskAction()
   const docs = db.docRequests.filter((r) => task.docRequestIds?.includes(r.id))
-  const acts = actions ? availableActions(task, user, { docRequests: docs }).filter((a) => !a.disabled).slice(0, 2) : []
+  let acts = actions ? availableActions(task, user, { docRequests: docs }).filter((a) => !a.disabled).slice(0, 2) : []
+  if (actions && allowApprove && can(user, 'tasks.approve')) {
+    if (task.status === 'ready_for_review' && canApproveTask(task, user).ok) {
+      acts = [{ key: 'approve_all', label: 'Approve', primary: true }, ...acts.filter((a) => a.key !== 'approve')]
+    } else if (canApproveTask(task, user).ok && ['in_progress', 'waiting_client', 'blocked', 'changes_requested'].includes(task.status)) {
+      acts = [...acts.slice(0, 1), { key: 'approve_all', label: 'Approve', primary: false }]
+    } else if (task.status === 'approved' && task.clientApproval === 'pending' && can(user, 'tasks.file')) {
+      acts = [{ key: 'client_approval', label: 'Client approval', primary: true, needsClientApproval: true }, ...acts.slice(0, 1)]
+    }
+  }
   return (
     <div className="list-item click" onClick={() => nav(`/work/task/${task.id}`)}>
       <TaskRing task={task} today={today} />

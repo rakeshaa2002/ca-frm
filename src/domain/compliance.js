@@ -96,8 +96,8 @@ export function generateObligations(entity, fy, sets = ruleSetsFor(fy)) {
 export const effectiveDue = (ob) => ob.override?.dueDate || ob.dueDate
 // Display status of an obligation, derived from its task (single source of truth for work state).
 export function obligationState(ob, task, today) {
-  if (ob.status === 'filed' || task?.status === 'filed' || task?.status === 'archived') return 'filed'
   if (ob.status === 'na') return 'na'
+  if (ob.status === 'filed' || task?.status === 'filed' || task?.status === 'archived') return 'filed'
   let s = 'upcoming'
   if (task) s = task.status === 'approved' && task.clientApproval === 'pending' ? 'client_otp' : task.status
   return s
@@ -107,5 +107,5 @@ export const OB_LABEL = {
   in_progress: ['In progress', 'info'], waiting_client: ['Waiting for client', 'warn'], blocked: ['Blocked', 'risk'], ready_for_review: ['In review', 'violet'],
   changes_requested: ['Changes requested', 'risk'], approved: ['Approved — to file', 'ok'], client_otp: ['Awaiting client OTP', 'warn'], completed: ['Completed', 'ok'],
 }
-export const isObOverdue = (ob, task, today) => obligationState(ob, task, today) !== 'filed' && effectiveDue(ob) < today
+export const isObOverdue = (ob, task, today) => !['filed', 'na'].includes(obligationState(ob, task, today)) && effectiveDue(ob) < today
 export const daysToDue = (ob, today) => diffDays(effectiveDue(ob), today)

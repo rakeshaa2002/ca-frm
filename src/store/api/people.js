@@ -1,24 +1,101 @@
 // People: attendance, leave, timesheets and the staff-exit handover (blueprint §11, §18 "Staff exit").
 import { fail } from '../../domain/errors.js'
-import { requirePerm, can } from '../../domain/rbac.js'
+import { requirePerm, can, visibleEntityIds } from '../../domain/rbac.js'
+import { WORK_MODES, REQUEST_MODES, LATE_AFTER_MINUTES, requestFor } from '../../domain/hrms.js'
 import { reassign as doReassign, isOpen } from '../../domain/tasks.js'
 import { uid } from '../../lib/rng.js'
-import { diffDays, isoOfMs, msOf } from '../../lib/dates.js'
+import { diffDays, isoOfMs, msOf, addDays } from '../../lib/dates.js'
 
 export function peopleApi(ctx) {
   const { tx, done, now, today, notify } = ctx
   const userById = (d, id) => d.users.find((u) => u.id === id) || fail('NOT_FOUND', 'User not found')
   const isManagerOf = (d, mgr, uid2) => mgr.role === 'partner' || mgr.role === 'hr' || userById(d, uid2).managerId === mgr.id
+  const checkPlace = (d, u, clientId, place) => {
+    if (clientId) { const e = d.entities.find((x) => x.id === clientId) || fail('NOT_FOUND', 'Client not found'); if (!visibleEntityIds(d, u).has(clientId)) fail('FORBIDDEN', 'You are not assigned to this client — type the place instead'); return e.tradeName }
+    if (!place?.trim()) fail('VALIDATION', 'Choose the client or type the place')
+    return place.trim()
+  }
+  // partners have no approver, so their requests are recorded as approved
+  const addWorkRequest = (d, u, { mode, from, to, clientId = '', place = '', reason }) => {
+    const self = u.role === 'partner'
+    const r = { id: uid('wr'), userId: u.id, mode, from, to, days: diffDays(to, from) + 1, clientId: mode === 'client' ? clientId : '', place: mode === 'client' ? place.trim() : '', reason, status: self ? 'approved' : 'pending', requestedAt: now(), ...(self ? { decidedBy: u.id, decidedAt: now() } : {}) }
+    d.workRequests ||= []; d.workRequests.unshift(r)
+    if (!self) notify(d, u.managerId || 'u_anitha', { type: 'attendance', title: `${WORK_MODES[mode].label} request — ${u.name}`, body: `${from} → ${to}: ${reason}`, link: '/people/leave' })
+    return r
+  }
+  const resolveWorkMode = (d, u, t, { mode, clientId = '', place = '', note = '' }) => {
+    let approval = null, requestId = null
+    const client = mode === 'client' ? checkPlace(d, u, clientId, place) : null
+    if (mode !== 'office') {
+      const approved = requestFor(d, u.id, mode, t, { clientId })
+      const pending = approved ? null : requestFor(d, u.id, mode, t, { status: ['pending'], clientId })
+      if (approved) { approval = 'approved'; requestId = approved.id }
+      else if (pending) { approval = 'pending'; requestId = pending.id }
+      else {
+        if (u.role !== 'partner' && note.trim().length < 3) fail('VALIDATION', mode === 'wfh' ? 'Add a short reason for working from home' : 'Say what the client visit is for')
+        const r = addWorkRequest(d, u, { mode, from: t, to: t, clientId, place, reason: note.trim() || WORK_MODES[mode].label })
+        approval = r.status === 'approved' ? 'approved' : 'pending'; requestId = r.id
+      }
+    }
+    const where = mode === 'client' ? `client place — ${client}` : WORK_MODES[mode].label.toLowerCase()
+    return { approval, requestId, where }
+  }
   return {
-    checkIn(actorId) {
+    // mode: office | wfh | client. WFH and client-place check-ins without an approved request raise one for approval.
+    checkIn(actorId, { mode = 'office', clientId = '', place = '', note = '', coords = null } = {}) {
       return tx(actorId, 'attendance.in', (d, u) => {
         requirePerm(u, 'attendance.self', 'mark attendance')
+        if (!WORK_MODES[mode]) fail('VALIDATION', 'Choose where you are working from')
         const t = today(); let a = d.attendance.find((x) => x.userId === u.id && x.date === t)
         if (a?.in) fail('CONFLICT', 'Already checked in today')
+        if (d.leaves.some((l) => l.userId === u.id && l.status === 'approved' && t >= l.from && t <= l.to)) fail('CONFLICT', 'You are on approved leave today')
+        const { approval, requestId, where } = resolveWorkMode(d, u, t, { mode, clientId, place, note })
         const mins = new Date(now()).getHours() * 60 + new Date(now()).getMinutes()
-        if (!a) { a = { id: uid('at'), userId: u.id, date: t, in: null, out: null, status: 'present', source: 'web' }; d.attendance.push(a) }
-        a.in = now(); a.status = mins > 9 * 60 + 45 ? 'late' : 'present'
-        return done(a.status, { summary: `Checked in (${a.status})` })
+        if (!a) { a = { id: uid('at'), userId: u.id, date: t, in: null, out: null, status: 'present' }; d.attendance.push(a) }
+        Object.assign(a, { in: now(), status: mins > LATE_AFTER_MINUTES ? 'late' : 'present', source: 'web', mode, clientId: mode === 'client' ? clientId : '', place: mode === 'client' ? place.trim() : '', note: note.trim(), approval, requestId, location: coords ? { lat: Math.round(coords.lat * 1e4) / 1e4, lng: Math.round(coords.lng * 1e4) / 1e4 } : null })
+        return done(a.status, { entityId: mode === 'client' && clientId ? clientId : null, summary: `Checked in (${a.status}) · ${where}${approval === 'pending' ? ' · awaiting approval' : ''}` })
+      })
+    },
+    switchWorkMode(actorId, { mode = 'office', clientId = '', place = '', note = '', coords = null } = {}) {
+      return tx(actorId, 'attendance.in', (d, u) => {
+        requirePerm(u, 'attendance.self', 'mark attendance')
+        if (!WORK_MODES[mode]) fail('VALIDATION', 'Choose where you are working from')
+        const t = today(); let a = d.attendance.find((x) => x.userId === u.id && x.date === t)
+        if (d.leaves.some((l) => l.userId === u.id && l.status === 'approved' && t >= l.from && t <= l.to)) fail('CONFLICT', 'You are on approved leave today')
+        const { approval, requestId, where } = resolveWorkMode(d, u, t, { mode, clientId, place, note })
+        const mins = new Date(now()).getHours() * 60 + new Date(now()).getMinutes()
+        if (!a) { a = { id: uid('at'), userId: u.id, date: t, in: null, out: null, status: 'present' }; d.attendance.push(a) }
+        Object.assign(a, { in: a.in || now(), out: null, status: a.in ? a.status : (mins > LATE_AFTER_MINUTES ? 'late' : 'present'), source: 'web', mode, clientId: mode === 'client' ? clientId : '', place: mode === 'client' ? place.trim() : '', note: note.trim(), approval, requestId, location: coords ? { lat: Math.round(coords.lat * 1e4) / 1e4, lng: Math.round(coords.lng * 1e4) / 1e4 } : (a.location || null) })
+        return done(a.status, { entityId: mode === 'client' && clientId ? clientId : null, summary: `Checked in (${a.status}) · ${where}${approval === 'pending' ? ' · awaiting approval' : ''}` })
+      })
+    },
+    requestWork(actorId, { mode, from, to, clientId = '', place = '', reason = '' }) {
+      return tx(actorId, 'attendance.work_request', (d, u) => {
+        requirePerm(u, 'attendance.self', 'request work from home or client place')
+        if (!REQUEST_MODES.includes(mode)) fail('VALIDATION', 'Choose work from home or client place')
+        if (!from || !to || to < from) fail('VALIDATION', 'Choose a valid date range')
+        if (from < addDays(today(), -7)) fail('VALIDATION', 'Requests can go back at most 7 days — use "Fix attendance" for older days')
+        if (diffDays(to, from) > 30) fail('VALIDATION', 'Request at most 31 days at a time')
+        if (!reason.trim()) fail('VALIDATION', 'Give a reason')
+        if (mode === 'client') checkPlace(d, u, clientId, place)
+        const clash = (x) => x.userId === u.id && ['pending', 'approved'].includes(x.status) && x.from <= to && x.to >= from
+        if ((d.workRequests || []).some(clash)) fail('CONFLICT', 'You already have a work-from-home or client request for these dates')
+        if (d.leaves.some(clash)) fail('CONFLICT', 'You have leave on these dates')
+        const r = addWorkRequest(d, u, { mode, from, to, clientId, place, reason: reason.trim() })
+        return done(r.id, { entityId: clientId || null, summary: `${WORK_MODES[mode].label} requested ${from} → ${to}${r.status === 'approved' ? ' (self-approved: partner)' : ''}` })
+      })
+    },
+    decideWork(actorId, id, approve, note = '') {
+      return tx(actorId, 'attendance.work_decide', (d, u) => {
+        requirePerm(u, 'leave.approve', 'approve work requests')
+        const r = (d.workRequests || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Request not found')
+        if (r.userId === u.id) fail('MAKER_CHECKER', 'You cannot approve your own request')
+        if (!isManagerOf(d, u, r.userId)) fail('FORBIDDEN', 'Only the reporting manager, HR or a partner can decide this request')
+        if (r.status !== 'pending') fail('INVALID_TRANSITION', 'This request is already decided')
+        r.status = approve ? 'approved' : 'rejected'; r.decidedBy = u.id; r.decidedAt = now(); r.note = note
+        for (const x of d.attendance) if (x.userId === r.userId && x.mode === r.mode && x.date >= r.from && x.date <= r.to) { x.approval = r.status; x.requestId = r.id }
+        notify(d, r.userId, { type: 'attendance', title: `${WORK_MODES[r.mode].label} ${r.status}`, body: `${r.from} → ${r.to}${note ? ` — ${note}` : ''}`, link: '/people/leave' })
+        return done(r.status, { summary: `${WORK_MODES[r.mode].label} ${r.status} for ${userById(d, r.userId).name} (${r.from} → ${r.to})` })
       })
     },
     checkOut(actorId) {
@@ -167,5 +244,118 @@ export function peopleApi(ctx) {
     },
     lastSeen: (d, userId) => isoOfMs(d.attendance.filter((a) => a.userId === userId && a.in).map((a) => a.in).sort().pop() || now()),
     canApproveLeave: (u) => can(u, 'leave.approve'),
+    canManageAssets: (u) => can(u, 'people.manage') || can(u, 'settings.users'),
+    addAsset(actorId, { tag = '', name, category = 'laptop', serialNo = '', assignedTo = null, assignedOn = '', condition = 'good', status = '', notes = '' } = {}) {
+      return tx(actorId, 'people.asset_add', (d, u) => {
+        if (!can(u, 'people.manage') && !can(u, 'settings.users')) fail('FORBIDDEN', 'Only HR, Admin or Partner can add staff assets')
+        const cleanName = String(name || '').trim()
+        if (!cleanName) fail('VALIDATION', 'Asset name is required')
+        d.staffAssets ||= []
+        const CATS = ['laptop', 'monitor', 'mobile', 'dsc_token', 'access_card', 'accessory', 'other']
+        const CONDS = ['good', 'fair', 'damaged']
+        const STATS = ['assigned', 'available', 'repair', 'retired']
+        if (!CATS.includes(category)) fail('VALIDATION', 'Invalid asset category')
+        if (!CONDS.includes(condition)) fail('VALIDATION', 'Invalid asset condition')
+        let cleanTag = String(tag || '').trim().toUpperCase()
+        if (!cleanTag) {
+          let idx = d.staffAssets.length + 1
+          while (d.staffAssets.some((x) => x.tag === `AST-${String(idx).padStart(3, '0')}`)) idx++
+          cleanTag = `AST-${String(idx).padStart(3, '0')}`
+        } else if (d.staffAssets.some((x) => x.tag.toLowerCase() === cleanTag.toLowerCase())) {
+          fail('DUPLICATE', 'An asset with this tag already exists')
+        }
+        let ownerId = assignedTo || null
+        if (ownerId) {
+          const staff = userById(d, ownerId)
+          if (['client', 'support'].includes(staff.role) || staff.active === false) fail('VALIDATION', 'Assign assets to active staff only')
+        }
+        let nextStatus = status || (ownerId ? 'assigned' : 'available')
+        if (!STATS.includes(nextStatus)) fail('VALIDATION', 'Invalid asset status')
+        if (nextStatus === 'assigned' && !ownerId) fail('VALIDATION', 'Select a staff member to mark as assigned')
+        if (['available', 'retired'].includes(nextStatus)) ownerId = null
+        const issuedDate = ownerId ? (assignedOn || today()) : ''
+        const a = {
+          id: uid('sa'),
+          tag: cleanTag,
+          name: cleanName,
+          category,
+          serialNo: String(serialNo || '').trim(),
+          assignedTo: ownerId,
+          assignedOn: issuedDate,
+          condition,
+          status: ownerId && nextStatus === 'available' ? 'assigned' : nextStatus,
+          notes: String(notes || '').trim(),
+          updatedAt: now(),
+        }
+        d.staffAssets.unshift(a)
+        if (ownerId && ownerId !== u.id) notify(d, ownerId, { type: 'info', title: `Asset issued: ${a.name}`, body: a.tag, link: '/people/assets' })
+        return done(a.id, { target: { type: 'asset', id: a.id, label: `${a.tag} ${a.name}` }, summary: `Added asset ${a.tag} (${a.name})${ownerId ? ` — assigned to ${userById(d, ownerId).name}` : ''}` })
+      })
+    },
+    updateAsset(actorId, id, patch = {}) {
+      return tx(actorId, 'people.asset_update', (d, u) => {
+        if (!can(u, 'people.manage') && !can(u, 'settings.users')) fail('FORBIDDEN', 'Only HR, Admin or Partner can update staff assets')
+        d.staffAssets ||= []
+        const a = d.staffAssets.find((x) => x.id === id) || fail('NOT_FOUND', 'Asset not found')
+        const CATS = ['laptop', 'monitor', 'mobile', 'dsc_token', 'access_card', 'accessory', 'other']
+        const CONDS = ['good', 'fair', 'damaged']
+        const STATS = ['assigned', 'available', 'repair', 'retired']
+        if ('name' in patch) {
+          const clean = String(patch.name || '').trim()
+          if (!clean) fail('VALIDATION', 'Asset name is required')
+          a.name = clean
+        }
+        if ('tag' in patch) {
+          const cleanTag = String(patch.tag || '').trim().toUpperCase()
+          if (!cleanTag) fail('VALIDATION', 'Asset tag is required')
+          if (d.staffAssets.some((x) => x.id !== id && x.tag.toLowerCase() === cleanTag.toLowerCase())) fail('DUPLICATE', 'An asset with this tag already exists')
+          a.tag = cleanTag
+        }
+        if ('category' in patch) {
+          if (!CATS.includes(patch.category)) fail('VALIDATION', 'Invalid asset category')
+          a.category = patch.category
+        }
+        if ('condition' in patch) {
+          if (!CONDS.includes(patch.condition)) fail('VALIDATION', 'Invalid asset condition')
+          a.condition = patch.condition
+        }
+        if ('serialNo' in patch) a.serialNo = String(patch.serialNo || '').trim()
+        if ('notes' in patch) a.notes = String(patch.notes || '').trim()
+        if ('assignedTo' in patch) {
+          const nextOwner = patch.assignedTo || null
+          if (nextOwner) {
+            const staff = userById(d, nextOwner)
+            if (['client', 'support'].includes(staff.role) || staff.active === false) fail('VALIDATION', 'Assign assets to active staff only')
+            a.assignedTo = nextOwner
+            a.assignedOn = patch.assignedOn || a.assignedOn || today()
+            if (!('status' in patch) && a.status === 'available') a.status = 'assigned'
+          } else {
+            a.assignedTo = null
+            a.assignedOn = ''
+            if (!('status' in patch) && a.status === 'assigned') a.status = 'available'
+          }
+        }
+        if ('assignedOn' in patch && !('assignedTo' in patch)) a.assignedOn = patch.assignedOn || ''
+        if ('status' in patch) {
+          if (!STATS.includes(patch.status)) fail('VALIDATION', 'Invalid asset status')
+          if (patch.status === 'assigned' && !a.assignedTo) fail('VALIDATION', 'Select a staff member to mark as assigned')
+          a.status = patch.status
+          if (['available', 'retired'].includes(a.status)) { a.assignedTo = null; a.assignedOn = '' }
+        }
+        a.updatedAt = now()
+        const who = a.assignedTo ? ` — ${userById(d, a.assignedTo).name}` : ` (${a.status})`
+        return done(true, { target: { type: 'asset', id: a.id, label: `${a.tag} ${a.name}` }, summary: `Updated asset ${a.tag} (${a.name})${who}` })
+      })
+    },
+    removeAsset(actorId, id) {
+      return tx(actorId, 'people.asset_remove', (d, u) => {
+        if (!can(u, 'people.manage') && !can(u, 'settings.users')) fail('FORBIDDEN', 'Only HR, Admin or Partner can remove staff assets')
+        d.staffAssets ||= []
+        const idx = d.staffAssets.findIndex((x) => x.id === id)
+        if (idx < 0) fail('NOT_FOUND', 'Asset not found')
+        const [removed] = d.staffAssets.splice(idx, 1)
+        return done(true, { target: { type: 'asset', id }, summary: `Removed asset ${removed.tag} (${removed.name})` })
+      })
+    },
   }
 }

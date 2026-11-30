@@ -23,11 +23,15 @@ export function workload(db, userIds, days, today) {
     if (!isOpen(t) || !grid[t.assigneeId]) continue
     const hrs = remainingHours(t)
     if (!hrs) continue
+    // spread over every working day up to the due date (also beyond the window shown), so a long task due
+    // weeks from now is not squeezed into the next few days; overdue work lands on the first working day
     const end = t.dueDate < today ? today : t.dueDate
-    const span = days.filter((d) => d >= today && d <= end && grid[t.assigneeId][d].capacity > 0)
-    const target = span.length ? span : [days.find((d) => grid[t.assigneeId][d].capacity > 0) || days[0]]
-    const per = hrs / target.length
-    for (const d of target) { const c = grid[t.assigneeId][d]; c.hours += per; c.tasks.push(t.id) }
+    const works = (d) => !isSunday(d) && !isHoliday(db, d) && !onLeave(db, t.assigneeId, d)
+    const span = []
+    for (let d = today; d <= end && span.length < 250; d = addDays(d, 1)) if (works(d)) span.push(d)
+    if (!span.length) { let d = today; for (let i = 0; i < 60 && !works(d); i++) d = addDays(d, 1); span.push(d) }
+    const per = hrs / span.length
+    for (const d of span) { const c = grid[t.assigneeId][d]; if (!c) continue; c.hours += per; c.tasks.push(t.id) }
   }
   // reviewers carry ~45 minutes per item awaiting their level today
   for (const t of db.tasks) {

@@ -1,29 +1,26 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Eye, Send, BookOpen, FileUp, FilePlus2, KeyRound, Phone, Mail, MessageCircle, ExternalLink, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Send, BookOpen, FileUp, FilePlus2, KeyRound, Phone, Mail, MessageCircle, ExternalLink, ShieldCheck } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, Tabs, Empty, Modal, Field, Toggle, Avatar, DueChip } from '../../components/ui.jsx'
+import { Tile, Chip, Button, Tabs, Empty, Modal, Field, Toggle, Avatar } from '../../components/ui.jsx'
 import { Ring, Sparkline } from '../../components/viz.jsx'
 import { TaskLine } from '../../components/work.jsx'
 import { canSeeEntity, can } from '../../domain/rbac.js'
 import { OB_LABEL } from '../../domain/compliance.js'
-import { REQ_STATUS } from '../../domain/documents.js'
 import { invoiceBalance, invoiceState, INV_STATE, EXTRA_STATUS, extraAmount } from '../../domain/billing.js'
 import { monthlySeries } from '../../domain/ledger.js'
-import { entityHealth, obligationRows, userName } from '../../state/selectors.js'
+import { obligationRows, queryRows, userName } from '../../state/selectors.js'
+import { clientHealth, HEALTH_BAND } from '../../domain/practice.js'
 import { stateName } from '../../lib/validate.js'
 import { maskPan, maskGstin, maskAcc, maskPhone, inr, inrShort } from '../../lib/format.js'
 import { fmtShort, fmtDate, timeAgo, fyOf, diffDays } from '../../lib/dates.js'
 import { LogExtra } from '../billing/Billing.jsx'
-import Engagements from './Engagements.jsx'
-import { HealthCard, Agreements, ClientQueries, ClientTax, FirmMemory } from './Client360.jsx'
-
-function Reveal({ entityId, field, masked }) {
-  const api = useApi(); const run = useRun(); const { user } = useSession()
-  const [v, setV] = useState(null)
-  if (v) return <span className="mono">{v}</span>
-  return <span className="row gap-s"><span className="mono">{masked}</span>{can(user, 'clients.reveal') && <button className="icon-btn sm" title="Reveal (logged)" onClick={() => { const r = run(() => api.clients.revealId(entityId, field)); if (r) { setV(r); setTimeout(() => setV(null), 20000) } }}><Eye size={13} /></button>}</span>
-}
+import ClientOverview from './ClientOverview.jsx'
+import TaxRecords from './TaxRecords.jsx'
+import Reveal from '../../components/Reveal.jsx'
+import { FirmMemory } from './Client360.jsx'
+import { AgreementList } from '../agreements/Agreements.jsx'
+import { QueryList } from '../queries/Queries.jsx'
 
 export default function ClientProfile() {
   const { id } = useParams(); const [sp, setSp] = useSearchParams()
@@ -33,9 +30,9 @@ export default function ClientProfile() {
   const tab = sp.get('tab') || 'overview'
   const data = useMemo(() => {
     if (!e) return null
-    const obs = obligationRows(db, today).filter((r) => r.entityId === id)
+    const obs = obligationRows(db, today, null, { withNa: true }).filter((r) => r.entityId === id)
     return {
-      h: entityHealth(db, id, today), obs, upcoming: obs.filter((r) => r.state !== 'filed').sort((a, b) => a.due.localeCompare(b.due)).slice(0, 7),
+      h: clientHealth(db, id, today), obs,
       tasks: db.tasks.filter((t) => t.entityId === id), reqs: db.docRequests.filter((r) => r.entityId === id), docs: db.documents.filter((d) => d.entityId === id),
       comms: db.communications.filter((m) => m.entityId === id).sort((a, b) => b.at - a.at), invoices: db.invoices.filter((v) => v.entityId === id), extra: db.extraWork.filter((x) => x.entityId === id),
       series: e.booksEnabled ? monthlySeries(db.books, id, fyOf(today)).filter((m) => m.key <= today.slice(0, 7)) : null, audit: db.audit.filter((a) => a.entityId === id).slice(0, 30),
@@ -46,12 +43,12 @@ export default function ClientProfile() {
   if (!canSeeEntity(db, user, id)) return <Empty title="You don’t have access to this client" />
   const c = e.contacts?.[0]
   const sendLink = () => { const t = run(() => api.clients.sendMagicLink(id), 'Magic link sent'); if (t) setLinkSent(t) }
-  const T = [['overview', 'Overview'], ['work', 'Work', data.tasks.filter((t) => !['filed', 'completed', 'archived'].includes(t.status)).length], ['compliance', 'Compliance'], ['documents', 'Documents', data.docs.length], ['comms', 'Communications'], ['billing', 'Billing'], ['agreements', 'Agreements'], ['queries', 'Queries', (db.queries || []).filter((q) => q.entityId === id && q.status !== 'closed').length || null], ['tax', 'Tax records'], ['memory', 'Firm memory'], ['activity', 'Activity']]
+  const T = [['overview', 'Overview'], ['details', 'Details'], ['work', 'Work', data.tasks.filter((t) => !['filed', 'completed', 'archived'].includes(t.status)).length], ['compliance', 'Compliance'], ['documents', 'Documents', data.docs.length], ['comms', 'Communications'], ['billing', 'Billing'], ['agreements', 'Agreements'], ['queries', 'Queries', queryRows(db, user, id).filter((r) => r.status === 'open').length || null], ['tax', 'Tax records'], ['memory', 'Firm memory'], ['activity', 'Activity']]
   return (
     <>
       <div className="row mb wrap">
         <Button size="sm" variant="ghost" icon={ArrowLeft} onClick={() => nav('/clients')}>Clients</Button>
-        <Ring value={data.h.score} size={48} stroke={5} tone={data.h.overdue ? 'bad' : 'ok'} pulse={data.h.overdue > 0}>{Math.round(data.h.score * 100)}</Ring>
+        <Ring value={data.h.score / 100} size={48} stroke={5} tone={HEALTH_BAND[data.h.band].tone} title={`Client service health: ${HEALTH_BAND[data.h.band].label}`}>{data.h.score}</Ring>
         <div className="grow"><div className="row gap-s wrap"><h1 style={{ fontSize: 21, fontWeight: 650 }}>{e.legalName}</h1><Chip tone="accent">{e.type}</Chip>{e.status === 'onboarding' && <Chip tone="info" dot>Onboarding</Chip>}</div><div className="small muted">{e.tradeName !== e.legalName && `${e.tradeName} · `}{e.industry} · {e.city}, {stateName(e.stateCode)} · client since {e.since}</div></div>
         <div className="row wrap">
           {can(user, 'documents.request') && <Button icon={Send} onClick={sendLink}>Send magic link</Button>}
@@ -60,13 +57,13 @@ export default function ClientProfile() {
         </div>
       </div>
       <Tabs value={tab} onChange={(t) => setSp({ tab: t })} tabs={T} />
-      {tab === 'agreements' && <Agreements entity={e} />}
-      {tab === 'queries' && <ClientQueries entity={e} />}
-      {tab === 'tax' && <ClientTax entity={e} />}
+      {tab === 'agreements' && <AgreementList key={id} entity={e} />}
+      {tab === 'queries' && <QueryList key={id} entity={e} />}
+      {tab === 'tax' && <TaxRecords key={id} entity={e} />}
       {tab === 'memory' && <FirmMemory entityId={id} />}
-      {tab === 'overview' && (
+      {tab === 'overview' && <ClientOverview entity={e} data={data} lead={data.lead} go={(t) => setSp({ tab: t })} />}
+      {tab === 'details' && (
         <div className="bento">
-          <div className="s4"><HealthCard entityId={id} /></div>
           <div className="s4"><Tile title="Identifiers">
             <div className="col gap-s small">
               <div className="row sb"><span className="muted">PAN</span><Reveal entityId={id} field="pan" masked={maskPan(e.pan)} /></div>
@@ -80,16 +77,7 @@ export default function ClientProfile() {
               {e.ingestion && <div className="tiny faint"><ShieldCheck size={11} /> Onboarded from documents — {e.ingestion.fields.length} fields verified by {userName(db, e.ingestion.by)}</div>}
             </div>
           </Tile></div>
-          <div className="s4"><Tile title="Compliance health" onClick={() => setSp({ tab: 'compliance' })}>
-            <div className="row"><Ring value={data.h.onTime} size={70} stroke={7} tone={data.h.overdue ? 'warn' : 'ok'}>{Math.round(data.h.onTime * 100)}%</Ring><div className="col gap-s small"><span>{data.h.filed} filed · {data.h.overdue} overdue</span><span>{data.h.pendingDocs} documents pending</span></div></div>
-            <div className="timeline mt">{data.upcoming.map((r) => <div key={r.id} className="tl-item"><div className="row sb small"><span>{r.name} · {r.period.label}</span><DueChip date={r.due} today={today} statutory /></div></div>)}</div>
-          </Tile></div>
-          <div className="s4"><Tile title="Pending client documents" onClick={() => nav('/documents?view=requests')}>
-            {!data.reqs.filter((r) => ['requested', 'rejected', 'uploaded'].includes(r.status)).length && <div className="empty small">Nothing pending</div>}
-            {data.reqs.filter((r) => ['requested', 'rejected', 'uploaded'].includes(r.status)).map((r) => <div key={r.id} className="row sb small" style={{ padding: '4px 0' }}><span className="ellipsis">{r.title}</span><Chip tone={REQ_STATUS[r.status].tone} dot>{diffDays(today, r.requestedOn)} d · {r.nudges.length} nudges</Chip></div>)}
-          </Tile></div>
-          {data.series && <div className="s6"><Tile title="Cash & bank trend (from client books)" onClick={() => nav(`/accounting/${id}`)}><Sparkline data={data.series.map((m) => m.cash)} width={420} height={60} tone="info" /><div className="row sb small mt-s"><span className="muted">Sales YTD</span><b>{inrShort(data.series.reduce((s, m) => s + m.sales, 0) / 100)}</b></div></Tile></div>}
-          <div className={data.series ? 's6' : 's8'}><Engagements entity={e} lead={data.lead} /></div>
+          {data.series && <div className="s8"><Tile title="Cash & bank trend (from client books)" onClick={() => nav(`/accounting/${id}`)}><Sparkline data={data.series.map((m) => m.cash)} width={420} height={60} tone="info" /><div className="row sb small mt-s"><span className="muted">Sales YTD</span><b>{inrShort(data.series.reduce((s, m) => s + m.sales, 0) / 100)}</b></div></Tile></div>}
           <div className="s4"><Tile title="Contacts & consent">{e.contacts.map((ct) => <div key={ct.id} className="col gap-s small"><span className="row"><Avatar name={ct.name} size={26} /><b>{ct.name}</b><span className="muted">{ct.designation}</span></span><span className="row gap-s"><Phone size={12} />{maskPhone(ct.phone)} <Mail size={12} />{ct.email}</span><span className="row gap-s"><MessageCircle size={12} />WhatsApp {ct.whatsappConsent?.given ? <Chip tone="ok">consented</Chip> : <Chip tone="bad">opted out</Chip>}{can(user, 'clients.manage') && <Toggle on={!!ct.whatsappConsent?.given} onChange={(v) => run(() => api.clients.setConsent(id, { whatsapp: v }), 'Consent updated')} label="WhatsApp consent" />}</span></div>)}</Tile></div>
           <div className="s4"><Tile title="Directors / partners & DSC">{e.dscs.map((d) => <div key={d.id} className="row sb small" style={{ padding: '3px 0' }}><span>{d.holder}<span className="tiny faint"> · {d.role}{d.din ? ` · DIN ${d.din}` : ''}</span></span><Chip tone={d.expiresOn < today ? 'bad' : diffDays(d.expiresOn, today) <= 30 ? 'warn' : 'ok'} dot>DSC {d.expiresOn < today ? 'expired' : `to ${fmtShort(d.expiresOn)}`}</Chip></div>)}{!e.dscs.length && <div className="small faint">None recorded</div>}</Tile></div>
           <div className="s4"><Tile title="Credential vault"><div className="col gap-s small">{e.vault.map((v) => <div key={v.id} className="row sb"><span className="row gap-s"><KeyRound size={13} />{v.portal}</span><span className="mono faint">••••••</span></div>)}<span className="tiny faint">Reveal from a task’s focus mode — reason required, logged, auto-hides.</span>{e.vault.some((v) => v.rotateDue) && <Chip tone="warn" dot>Rotation due after staff exit</Chip>}</div></Tile></div>

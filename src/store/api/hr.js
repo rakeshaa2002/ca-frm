@@ -93,7 +93,7 @@ export function hrApi(ctx) {
         if (a?.in) fail('CONFLICT', 'Already checked in today')
         if (!a) { a = { id: uid('at'), userId: u.id, date: t, in: null, out: null, status: 'present' }; d.attendance.push(a) }
         const mins = new Date(now()).getHours() * 60 + new Date(now()).getMinutes()
-        a.in = now(); a.status = mins > 9 * 60 + 45 ? 'late' : 'present'; a.source = 'qr'
+        a.in = now(); a.status = mins > 9 * 60 + 45 ? 'late' : 'present'; a.source = 'qr'; a.mode = 'office'; a.approval = null
         return done(a.status, { summary: `Checked in by office QR (${a.status})` })
       })
     },

@@ -1,21 +1,23 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, CalendarClock, Pencil, ShieldCheck } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CalendarClock, ShieldCheck } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { PageHeader, Tile, Chip, Button, Tabs, Modal, Field, FilterChips, Updated, Empty } from '../../components/ui.jsx'
-import { Ring } from '../../components/viz.jsx'
-import { obligationRows, complianceHealth, userName } from '../../state/selectors.js'
+import { PageHeader, Tile, Chip, Button, Tabs, Seg, Modal, Field, FilterChips, Updated, Empty } from '../../components/ui.jsx'
+import { obligationRows, complianceCounts, userName } from '../../state/selectors.js'
 import { ruleSetsFor, CATEGORIES, OB_LABEL } from '../../domain/compliance.js'
-import { can } from '../../domain/rbac.js'
 import { filterObligations } from '../../app/CommandBar.jsx'
 import { STATES } from '../../lib/validate.js'
-import { maskGstin } from '../../lib/format.js'
 import { fmtDate, fmtShort, MONTHS_LONG, toIso, fyOf, fmtDateTime } from '../../lib/dates.js'
 import { ItrWorklist, TdsWorklist, RocWorklist, FilingsRegister } from './Worklists.jsx'
 import { AuditList } from './Audit.jsx'
+import Obligations, { ComplianceBoxes, STATUS_NAME } from './Obligations.jsx'
 import { ItrRecords, GstDesk, ControlCentre, Meetings } from './Tax.jsx'
 
-const WORKLISTS = ['control', 'gst', 'itr', 'tds', 'roc', 'audit', 'filings']
+// four main tabs; the return desks sit together and the rest is under More. Every ?view= link keeps working.
+const RETURNS = [['gst', 'GST'], ['itr', 'Income tax'], ['tds', 'TDS/TCS'], ['roc', 'ROC/MCA'], ['audit', 'Audit']]
+const MORE = [['control', 'Control centre'], ['rules', 'Rule sets & due-date changes']]
+const GROUPS = { returns: RETURNS, more: MORE }
+const VIEWS = ['list', 'calendar', 'filings', ...RETURNS.map(([k]) => k), ...MORE.map(([k]) => k)]
 
 function Override({ ob, onClose }) {
   const api = useApi(); const run = useRun()
@@ -29,33 +31,47 @@ function Override({ ob, onClose }) {
 export default function Compliance() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
   const [sp, setSp] = useSearchParams()
-  const fq = (() => { const n = new URLSearchParams(sp); n.delete('view'); return n.toString() })() // filter params only
-  const [tab, setTab] = useState(sp.get('view') || (fq ? 'list' : 'calendar'))
+  const view = sp.get('view')
+  const tab = VIEWS.includes(view) ? view : 'list'
+  const group = Object.keys(GROUPS).find((g) => GROUPS[g].some(([k]) => k === tab)) || tab
   const [cursor, setCursor] = useState(today.slice(0, 7))
   const [ov, setOv] = useState(null)
-  useEffect(() => { if (fq) setTab('list') }, [fq])
-  useEffect(() => { if (sp.get('view')) setTab(sp.get('view')) }, [sp])
-  const pickTab = (t) => { setTab(t); const n = new URLSearchParams(sp); if (WORKLISTS.includes(t)) n.set('view', t); else n.delete('view'); setSp(n, { replace: true }) }
-  const rows = useMemo(() => obligationRows(db, today, user), [db, today, user])
-  const f = { rules: sp.get('rule')?.split(','), categories: sp.get('cat')?.split(','), states: sp.get('state')?.split(','), status: sp.get('status'), when: sp.get('when'), entityId: sp.get('entity'), staffId: sp.get('owner') }
-  const filtered = fq ? filterObligations(rows, f, today) : rows.filter((r) => r.days >= -30 && r.days <= 40).sort((a, b) => a.due.localeCompare(b.due))
-  const health = complianceHealth(rows, today)
-  const setParam = (k, v) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n); setTab('list') }
+  const edit = (fn) => { const n = new URLSearchParams(sp); fn(n); setSp(n) }
+  const pickTab = (t) => edit((n) => { const v = GROUPS[t]?.[0][0] || t; if (v === 'list') n.delete('view'); else n.set('view', v) })
+  const everything = useMemo(() => obligationRows(db, today, user, { withNa: true }), [db, today, user])
+  const rows = useMemo(() => everything.filter((r) => r.state !== 'na'), [everything])
+  const f = { rules: sp.get('rule')?.split(','), categories: sp.get('cat')?.split(','), states: sp.get('state')?.split(','), status: sp.get('status'), when: sp.get('when'), date: sp.get('date'), entityId: sp.get('entity'), staffId: sp.get('owner') }
+  // Opened plainly, the page covers this financial year. Links that carry filters cover what they ask for.
+  const narrowed = [...sp.keys()].some((k) => !['view', 'desk', 'fy', 'status'].includes(k))
+  const thisFy = fyOf(today)
+  const fyId = sp.get('fy') || (narrowed || f.status ? '' : thisFy.id)
+  const status = f.status || (narrowed ? null : 'all')
+  const inYear = everything.filter((r) => !fyId || fyOf(r.due).id === fyId)
+  const wide = { ...f, when: null, date: null }
+  const base = [...filterObligations(inYear, { ...wide, status: 'all' }, today), ...filterObligations(inYear, { ...wide, status: 'na' }, today)]
+  const counts = complianceCounts(base)
+  const filtered = filterObligations(inYear, { ...f, status }, today)
+  const yearLabel = fyId ? fyOf(`${fyId.slice(2, 6)}-04-01`).label : 'All years'
+  const keepYear = (n) => { n.delete('view'); if (fyId) n.set('fy', fyId) }
+  const pickStatus = (v) => edit((n) => { keepYear(n); if (n.get('date')) n.delete('rule'); n.delete('when'); n.delete('date'); n.set('status', v) })
+  const pickCategory = (v) => edit((n) => { keepYear(n); n.set('status', status || 'all'); if (v) n.set('cat', v); else n.delete('cat') })
+  const pickDay = (g) => edit((n) => { keepYear(n); n.delete('when'); n.set('status', 'remaining'); n.set('date', g.due); n.set('rule', g.rule) })
   const [y, m] = cursor.split('-').map(Number)
   const first = new Date(y, m - 1, 1); const offset = (first.getDay() + 6) % 7
   const cells = Array.from({ length: 42 }, (_, i) => toIso(new Date(y, m - 1, 1 - offset + i)))
   const byDay = useMemo(() => { const mp = {}; for (const r of rows) (mp[r.due] ||= []).push(r); return mp }, [rows])
   const [day, setDay] = useState(null)
   const shift = (n) => { const d = new Date(y, m - 1 + n, 1); setCursor(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`) }
-  const fy = fyOf(today); const sets = ruleSetsFor(fy)
+  const sets = ruleSetsFor(thisFy)
   const ruleName = (code) => sets.flatMap((s) => s.rules).find((r) => r.code === code)?.name || code
-  const label = { rule: sp.get('rule') && [...new Set(sp.get('rule').split(',').map(ruleName))].join(', '), category: sp.get('cat'), state: sp.get('state') && sp.get('state').split(',').map((s) => STATES[s]?.name).join(', '), status: sp.get('status'), when: sp.get('when'), client: sp.get('entity') && db.entities.find((e) => e.id === sp.get('entity'))?.tradeName, owner: sp.get('owner') && userName(db, sp.get('owner')) }
-  const keyMap = { rule: 'rule', category: 'cat', state: 'state', status: 'status', when: 'when', client: 'entity', owner: 'owner' }
+  const label = { 'due date': sp.get('date') && fmtDate(sp.get('date')), rule: sp.get('rule') && [...new Set(sp.get('rule').split(',').map(ruleName))].join(', '), category: sp.get('cat'), state: sp.get('state') && sp.get('state').split(',').map((s) => STATES[s]?.name).join(', '), status: f.status && (f.status === 'all' ? 'all' : STATUS_NAME[f.status] || f.status), when: sp.get('when'), client: sp.get('entity') && db.entities.find((e) => e.id === sp.get('entity'))?.tradeName, owner: sp.get('owner') && userName(db, sp.get('owner')), year: sp.get('fy') && fyOf(`${sp.get('fy').slice(2, 6)}-04-01`).label }
+  const keyMap = { 'due date': 'date', rule: 'rule', category: 'cat', state: 'state', status: 'status', when: 'when', client: 'entity', owner: 'owner', year: 'fy' }
   return (
     <>
-      <PageHeader title="Compliance" subtitle="Obligations generated from versioned rule sets for every client — GST, ITR, TDS, ROC/MCA, LLP, PF/ESI, professional tax." actions={<div className="row"><Ring value={health.onTime} size={44} stroke={5} tone={health.overdue ? 'warn' : 'ok'}>{Math.round(health.onTime * 100)}</Ring><div className="small"><b>{Math.round(health.onTime * 100)}% on time</b><div className="muted">{health.overdue} overdue · {health.filed} filed</div></div></div>} />
-      <div className="row wrap mb">{CATEGORIES.map((c) => { const n = rows.filter((r) => r.category === c && r.state !== 'filed' && r.days <= 30).length; const od = rows.filter((r) => r.category === c && r.overdue).length; return <button key={c} className={`chip ${od ? 't-bad' : 't-neutral'}`} style={{ border: 0 }} onClick={() => setParam('cat', c)}>{c} · {n} open{od ? ` · ${od} overdue` : ''}</button> })}</div>
-      <Tabs value={tab} onChange={pickTab} tabs={[['control', 'Control centre'], ['calendar', 'Calendar'], ['list', 'List', filtered.length], ['gst', 'GST'], ['itr', 'Income tax'], ['tds', 'TDS/TCS'], ['roc', 'ROC/MCA'], ['audit', 'Audit', (db.auditFiles || []).filter((f) => !f.signoffs.partner).length], ['filings', 'Filings register'], ['rules', 'Rule sets & overrides']]} />
+      <PageHeader title="Compliance" subtitle="Every filing for every client, from versioned rule sets. Demo due dates: verify against current notifications." />
+      {tab === 'list' && <ComplianceBoxes n={counts} status={f.when || f.date ? null : status} yearLabel={yearLabel} onPick={pickStatus} />}
+      <Tabs value={group} onChange={pickTab} tabs={[['list', 'Obligations'], ['calendar', 'Calendar'], ['filings', 'Filings'], ['returns', 'Returns & statements'], ['more', 'More']]} />
+      {GROUPS[group] && <div className="x-scroll mb"><Seg value={tab} onChange={pickTab} options={GROUPS[group]} /></div>}
       {tab === 'control' && <ControlCentre />}
       {tab === 'gst' && <GstDesk />}
       {tab === 'itr' && <div className="col gap-l"><ItrRecords /><ItrWorklist /></div>}
@@ -83,21 +99,12 @@ export default function Compliance() {
       )}
       {tab === 'list' && (
         <>
-          <div className="row wrap mb"><FilterChips filters={label} onClear={(k) => { const n = new URLSearchParams(sp); n.delete(keyMap[k]); setSp(n) }} /><span className="grow" />{!fq && <span className="small muted">Showing 30 days back to 40 days ahead</span>}<Updated /></div>
-          <Tile pad={false}>
-            {!filtered.length ? <Empty title="No obligations match" /> : (
-              <div className="table-wrap" style={{ maxHeight: '66vh', overflowY: 'auto' }}><table className="table dense"><thead><tr><th>Due</th><th>Obligation</th><th>Client</th><th>Status</th><th>Owner</th><th>Evidence</th><th /></tr></thead>
-                <tbody>{filtered.map((r) => <tr key={r.id} className={r.task ? 'click' : ''} onClick={() => r.task && nav(`/work/task/${r.task.id}`)}>
-                  <td className="small nowrap">{fmtShort(r.due)} <span className="faint">({r.days}d)</span>{r.override && <div className="tiny" style={{ color: 'var(--info)' }}>override</div>}</td>
-                  <td className="small"><b>{r.name}</b> · {r.period.label}{r.gstin && <div className="tiny faint mono">{maskGstin(r.gstin)}</div>}</td>
-                  <td className="small">{r.entity?.tradeName}<div className="tiny faint">{STATES[r.entity?.stateCode]?.short}</div></td>
-                  <td><Chip tone={r.overdue ? 'bad' : OB_LABEL[r.state]?.[1]} dot pulse={r.overdue || (r.days <= 2 && r.days >= 0 && r.state !== 'filed')}>{r.overdue ? 'Overdue' : OB_LABEL[r.state]?.[0]}</Chip></td>
-                  <td className="small">{r.task ? userName(db, r.task.assigneeId) : <span className="faint">auto-generates {fmtShort(r.internalDue)}</span>}</td>
-                  <td className="tiny mono">{r.filedRef || r.task?.ackRef || ''}</td>
-                  <td>{can(user, 'compliance.override') && r.state !== 'filed' && <button className="icon-btn sm" title="Override due date" onClick={(e) => { e.stopPropagation(); setOv(r) }}><Pencil size={13} /></button>}</td>
-                </tr>)}</tbody></table></div>
-            )}
-          </Tile>
+          <div className="row wrap mb">
+            <select className="select" style={{ width: 'auto' }} aria-label="Type of filing" value={sp.get('cat') || ''} onChange={(e) => pickCategory(e.target.value)}><option value="">All types</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+            <FilterChips filters={label} onClear={(k) => edit((n) => n.delete(keyMap[k]))} />
+            <span className="grow" />{!status && !f.when && <span className="small muted">Showing recent filings and the next 45 days</span>}<Updated />
+          </div>
+          <Obligations key={sp.toString()} base={base} rows={filtered} n={counts} yearLabel={yearLabel} title={status === 'all' ? 'All obligations' : STATUS_NAME[status] || 'Obligations'} onPick={pickStatus} onDay={pickDay} onCalendar={() => pickTab('calendar')} onExtend={setOv} />
         </>
       )}
       {tab === 'rules' && (

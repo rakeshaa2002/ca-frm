@@ -25,6 +25,16 @@ export function invoiceState(inv, today) {
   if (inv.dueDate < today) return 'overdue'
   return invoicePaid(inv) > 0 ? 'partially_paid' : 'sent'
 }
+// Paid, part paid or unpaid, whatever the due date (overdue is shown separately).
+export function paidState(inv) {
+  if (inv.status === 'draft' || inv.status === 'void') return inv.status
+  if (invoiceBalance(inv) <= 0.5) return 'paid'
+  return invoicePaid(inv) > 0 ? 'part' : 'unpaid'
+}
+export const PAID_STATE = { paid: ['Paid', 'ok'], part: ['Part paid', 'warn'], unpaid: ['Unpaid', 'info'], draft: ['Draft', 'neutral'], void: ['Void', 'neutral'] }
+// The period an invoice covers: what was entered, or the month, quarter or year named in its lines.
+const PERIOD = /Q[1-4]\s+FY\s*\d{4}-\d{2}|FY\s*\d{4}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4}/g
+export const invoicePeriod = (inv) => inv.period || [...new Set(inv.lines.flatMap((l) => l.desc.match(PERIOD) || []))].join(', ')
 export const INV_STATE = {
   draft: ['Draft', 'neutral'], sent: ['Sent', 'info'], partially_paid: ['Part paid', 'warn'], paid: ['Paid', 'ok'], overdue: ['Overdue', 'bad'], void: ['Void', 'neutral'],
 }
