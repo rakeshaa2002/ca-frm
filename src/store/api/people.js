@@ -184,7 +184,7 @@ export function peopleApi(ctx) {
         const list = d.timesheets.filter((x) => x.userId === u.id && x.status === 'draft' && x.date >= from && x.date <= to)
         if (!list.length) fail('VALIDATION', 'No draft entries in this week')
         list.forEach((x) => { x.status = 'submitted' })
-        notify(d, u.managerId, { type: 'timesheet', title: `Timesheet submitted — ${u.name}`, body: `${list.reduce((s, x) => s + x.hours, 0)} h`, link: '/people/timesheets' })
+        notify(d, u.managerId, { type: 'timesheet', title: `Timesheet submitted — ${u.name}`, body: `${list.reduce((s, x) => s + x.hours, 0)} h`, link: '/people' })
         return done(list.length, { summary: `Timesheet submitted: ${list.length} entries` })
       })
     },
@@ -195,7 +195,7 @@ export function peopleApi(ctx) {
         if (!isManagerOf(d, u, userId)) fail('FORBIDDEN', 'Only the reporting manager can approve')
         const list = d.timesheets.filter((x) => x.userId === userId && x.status === 'submitted' && x.date >= from && x.date <= to)
         list.forEach((x) => { x.status = approve ? 'approved' : 'draft'; if (approve) x.approvedBy = u.id })
-        notify(d, userId, { type: 'timesheet', title: `Timesheet ${approve ? 'approved' : 'returned'}`, body: `${list.length} entries`, link: '/people/timesheets' })
+        notify(d, userId, { type: 'timesheet', title: `Timesheet ${approve ? 'approved' : 'returned'}`, body: `${list.length} entries`, link: '/people' })
         return done(list.length, { summary: `Timesheet ${approve ? 'approved' : 'returned'} for ${userById(d, userId).name} (${list.length} entries)` })
       })
     },

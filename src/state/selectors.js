@@ -58,7 +58,6 @@ export function approvalsFor(db, user) {
   if (can(user, 'extrawork.approve')) for (const x of db.extraWork) if (x.status === 'logged' && x.loggedBy !== user.id && ents.has(x.entityId)) out.push({ kind: 'extra', id: x.id, title: x.description, entityId: x.entityId, sub: `Extra work · ₹${extraAmount(x).toLocaleString('en-IN')}`, at: x.loggedAt, link: '/billing?tab=extra' })
   if (can(user, 'leave.approve')) for (const l of db.leaves) if (l.status === 'pending' && l.userId !== user.id && (user.role === 'partner' || user.role === 'hr' || db.users.find((u) => u.id === l.userId)?.managerId === user.id)) out.push({ kind: 'leave', id: l.id, title: `${userName(db, l.userId)} — ${l.type}`, sub: `${l.days} day(s) from ${l.from}`, at: l.requestedAt, link: '/people/leave' })
   if (can(user, 'leave.approve')) for (const r of db.workRequests || []) if (r.status === 'pending' && r.userId !== user.id && (user.role === 'partner' || user.role === 'hr' || db.users.find((u) => u.id === r.userId)?.managerId === user.id)) out.push({ kind: 'workreq', id: r.id, title: `${userName(db, r.userId)} — ${r.mode === 'wfh' ? 'Work from home' : 'At client place'}`, sub: `${r.from} → ${r.to}`, at: r.requestedAt, link: '/people/leave' })
-  if (can(user, 'support.grant')) for (const g of db.supportGrants) if (g.status === 'pending') out.push({ kind: 'support', id: g.id, title: 'Support access request', sub: g.reason, at: g.requestedAt, link: '/settings/support' })
   return out.sort((a, b) => (a.at || 0) - (b.at || 0))
 }
 

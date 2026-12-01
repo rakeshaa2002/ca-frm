@@ -105,7 +105,7 @@ export function hrApi(ctx) {
         if (r.stage !== 'self') fail('INVALID_TRANSITION', 'Self-review is not open')
         for (const g of r.goals) { const x = goals?.find((y) => y.id === g.id); const v = Number(x?.selfRating); if (!(v >= 1 && v <= 5)) fail('VALIDATION', 'Rate every goal from 1 to 5'); g.selfRating = v; g.selfNote = x.selfNote || '' }
         r.selfComment = (comment || '').trim(); r.selfAt = now(); r.stage = 'manager'
-        if (r.managerId) notify(d, r.managerId, { type: 'review', title: `Self-review submitted — ${u.name}`, body: r.cycle, link: '/people/performance' })
+        if (r.managerId) notify(d, r.managerId, { type: 'review', title: `Self-review submitted — ${u.name}`, body: r.cycle, link: '/people' })
         return done(true, { target: { type: 'appraisal', id: r.id }, summary: `Self-review submitted (${r.cycle})` })
       })
     },
@@ -132,7 +132,7 @@ export function hrApi(ctx) {
         if (!(v >= 1 && v <= 5)) fail('VALIDATION', 'Final rating must be 1–5')
         if (Math.abs(v - (r.rating || v)) >= 1 && !note.trim()) fail('VALIDATION', 'Explain a calibration change of a full point or more')
         r.finalRating = v; r.calibrationNote = note.trim(); r.closedBy = u.id; r.closedAt = now(); r.stage = 'closed'
-        notify(d, r.userId, { type: 'appraisal', title: `Appraisal closed — ${r.cycle}`, body: `Final rating ${v} (${H.RATING[Math.round(v)]})`, link: '/people/performance' })
+        notify(d, r.userId, { type: 'appraisal', title: `Appraisal closed — ${r.cycle}`, body: `Final rating ${v} (${H.RATING[Math.round(v)]})`, link: '/people' })
         return done(v, { target: { type: 'appraisal', id: r.id }, summary: `Appraisal closed for ${user(d, r.userId).name}: ${v} / 5${note ? ` — ${note}` : ''}` })
       })
     },

@@ -1,7 +1,7 @@
 // Communication → Messages: two boxes (awaiting / overdue response), channels, the conversation list with search
 // and filter, and the open conversation with a box to type in. Every count comes from conversations().
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { MessageCircle, Mail, Globe, Hash, Inbox, Hourglass, AlarmClock, Search, ListFilter, Send, Plus, ArrowLeft, CheckCheck, MessageSquare, StickyNote } from 'lucide-react'
 import { useApi, useDb, useRun, useSession } from '../../store/hooks.js'
 import { Tile, Chip, Button, IconButton, Empty, Field, Modal } from '../../components/ui.jsx'
@@ -28,7 +28,7 @@ function blankConversation(db, user, id) {
 const WaitChip = ({ c }) => (!c.awaiting ? null : <Chip tone={c.overdue ? 'bad' : 'warn'} dot title={`Reply by ${fmtDateTime(c.dueAt)}`}>{c.overdue ? 'Overdue' : 'Awaiting response'}</Chip>)
 
 function Thread({ c, draft, setDraft, onBack }) {
-  const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun()
+  const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun(); const nav = useNavigate()
   const [internal, setInternal] = useState(false)
   const [subject, setSubject] = useState(c.subject ? (/^re:/i.test(c.subject) ? c.subject : `Re: ${c.subject}`) : '')
   const body = useRef(null)
@@ -53,6 +53,8 @@ function Thread({ c, draft, setDraft, onBack }) {
         <IconButton icon={ArrowLeft} label="Back to conversations" className="cm-back" onClick={onBack} />
         <div className="grow" style={{ minWidth: 0 }}><b className="ellipsis" style={{ display: 'block' }}>{c.title}</b><span className="tiny muted ellipsis" style={{ display: 'block' }}>{channelName(c)}{c.sub ? ` · ${c.sub}` : contact ? ` · ${contact.name}` : ''}</span></div>
         <WaitChip c={c} />
+        {c.entityId && can(user, 'clients.view') && <Button size="xs" onClick={() => nav(`/clients/${c.entityId}`)}>Open client</Button>}
+        {c.kind === 'query' && <Button size="xs" onClick={() => nav('/queries')}>All queries</Button>}
         {c.kind === 'client' && c.awaiting && <Button size="xs" icon={CheckCheck} onClick={() => run(() => api.clients.noReplyNeeded(c.entityId, c.channel), 'Marked: no reply needed')}>No reply needed</Button>}
         {c.kind === 'query' && !c.awaiting && <Chip tone={QUERY_STATUS[c.query.status][1]} dot>{QUERY_STATUS[c.query.status][0]}</Chip>}
         {c.kind === 'query' && (closed ? <Button size="xs" onClick={() => run(() => api.practice.setQuery(c.query.id, { status: 'open' }), 'Query reopened')}>Reopen</Button>

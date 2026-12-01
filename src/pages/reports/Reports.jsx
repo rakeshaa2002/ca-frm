@@ -106,7 +106,7 @@ function Profitability({ days }) {
           <tbody>{rows.map((r) => <tr key={r.id} className="click" onClick={() => nav(`/clients/${r.id}?tab=billing`)}><td className="small"><b>{r.e.tradeName}</b></td><td className="amt">{r.hours.toFixed(1)}</td><td className="amt">{inr(r.std)}</td><td className="amt">{inr(r.cost)}</td><td className="amt">{inr(r.billed)}</td><td>{r.real == null ? '—' : <Chip tone={r.real >= 0.9 ? 'ok' : r.real >= 0.6 ? 'warn' : 'bad'}>{pct(r.real)}</Chip>}</td><td className="amt" style={{ color: r.margin < 0 ? 'var(--bad)' : 'var(--ok)' }}>{inr(r.margin)}</td><td className="amt">{inrShort(fees(r.id))}</td></tr>)}</tbody></table></div>
       </Tile>
       <Assumptions>
-        <b>How this is calculated (all assumptions visible):</b> standard value = hours × each person’s bill rate; cost of time = hours × cost rate (salary + overhead loading per hour, set in People); billed = taxable value of invoices issued in the window (GST excluded, write-offs not netted). Time on the ~90 summarised portfolio clients is excluded. Annual fees are often billed on filing, so short windows swing. Demo timesheets cover the last 6 weeks. This is a management estimate, not accounting profit.
+        <b>How this is calculated (all assumptions visible):</b> standard value = hours × each person’s bill rate; cost of time = hours × cost rate (salary + overhead loading per hour, set in HRMS); billed = taxable value of invoices issued in the window (GST excluded, write-offs not netted). Time on the ~90 summarised portfolio clients is excluded. Annual fees are often billed on filing, so short windows swing. Demo timesheets cover the last 6 weeks. This is a management estimate, not accounting profit.
       </Assumptions>
     </div>
   )
@@ -122,14 +122,14 @@ function Growth() {
     <div className="col gap-l">
       <div className="row"><Seg value={win} onChange={setWin} options={[[30, '30 days'], [90, '90 days'], [365, '12 months']]} /><span className="grow" /><FilterChips filters={{ window: `${win} days` }} onClear={() => setWin(90)} /><Updated /></div>
       <div className="grid g4">
-        <Kpi label="Enquiries" value={lf.total} sub={`${lf.open} still open`} onClick={() => nav('/leads?tab=list')} />
-        <Kpi label="Converted" value={lf.won} sub={pct(lf.rate)} tone="ok" />
+        <Kpi label="Enquiries" value={lf.total} sub={`${lf.open} still open`} onClick={() => nav('/leads')} />
+        <Kpi label="Converted" value={lf.won} sub={pct(lf.rate)} tone="ok" onClick={() => nav('/leads?stage=won')} />
         <Kpi label="Avg. cycle" value={lf.cycleDays ? `${lf.cycleDays.toFixed(0)} d` : '—'} sub="enquiry → client" />
         <Kpi label="SLA breached now" value={lf.slaBreached} sub="new leads not contacted in time" tone={lf.slaBreached ? 'bad' : undefined} onClick={() => nav('/leads')} />
       </div>
       <div className="grid g2">
         <Tile title="Funnel"><Funnel steps={lf.steps} /></Tile>
-        <Tile title="By source" pad={false}>{!src.length ? <Empty title="No leads in window" /> : <table className="table dense"><thead><tr><th>Source</th><th className="amt">Leads</th><th className="amt">Won</th><th>Conversion</th></tr></thead><tbody>{src.map(([k, v]) => <tr key={k} className="click" onClick={() => nav('/leads?tab=sources')}><td className="small">{SOURCE_LABEL[k] || k}</td><td className="amt">{v.leads}</td><td className="amt">{v.won}</td><td style={{ width: '35%' }}><div className="row"><div className="grow"><Bar value={v.leads ? v.won / v.leads : 0} /></div><span className="small num">{pct(v.leads ? v.won / v.leads : 0)}</span></div></td></tr>)}</tbody></table>}</Tile>
+        <Tile title="By source" pad={false}>{!src.length ? <Empty title="No leads in window" /> : <table className="table dense"><thead><tr><th>Source</th><th className="amt">Leads</th><th className="amt">Won</th><th>Conversion</th></tr></thead><tbody>{src.map(([k, v]) => <tr key={k} className="click" onClick={() => nav(`/leads?source=${k}`)}><td className="small">{SOURCE_LABEL[k] || k}</td><td className="amt">{v.leads}</td><td className="amt">{v.won}</td><td style={{ width: '35%' }}><div className="row"><div className="grow"><Bar value={v.leads ? v.won / v.leads : 0} /></div><span className="small num">{pct(v.leads ? v.won / v.leads : 0)}</span></div></td></tr>)}</tbody></table>}</Tile>
       </div>
       {pages.some((x) => x.leads) && <Tile title="Website pages that generate enquiries" pad={false}><table className="table dense"><thead><tr><th>Page</th><th className="amt">Leads</th></tr></thead><tbody>{pages.filter((x) => x.leads).sort((a, b) => b.leads - a.leads).map(({ p, leads }) => <tr key={p.slug}><td className="small">{p.h1} <span className="mono tiny faint">/{p.slug}</span></td><td className="amt">{leads}</td></tr>)}</tbody></table></Tile>}
     </div>

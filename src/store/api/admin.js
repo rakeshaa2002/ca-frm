@@ -58,7 +58,7 @@ export function adminApi(ctx) {
         if (!reason?.trim()) fail('VALIDATION', 'State the reason')
         const g = { id: uid('sg'), requestedBy: u.id, reason, scope, hours: Math.min(4, Number(hours) || 2), requestedAt: now(), status: 'pending' }
         d.supportGrants.unshift(g)
-        notify(d, 'u_rajiv', { type: 'support', title: 'Support access requested', body: reason, link: '/settings/support' })
+        notify(d, 'u_rajiv', { type: 'support', title: 'Support access requested', body: reason, link: '/' })
         return done(g.id, { summary: `Support requested ${g.hours} h access: ${reason}` })
       })
     },

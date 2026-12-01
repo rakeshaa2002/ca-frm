@@ -89,7 +89,7 @@ function Growth({ g, mv, pipeline, funnel, current, tools }) {
         <Line label="Yearly fees added" value={`+${inrShort(mv.feeAdded)}`} tone="ok" />
         <Line label="Yearly fees lost" value={`−${inrShort(mv.feeLost)}`} tone={mv.feeLost ? 'bad' : undefined} />
         <Line label={`Open proposals (${pipeline.count})`} value={inrShort(pipeline.value)} onClick={() => nav('/leads')} />
-        <Line label="Enquiries converted (90 days)" value={pct(funnel.rate)} onClick={() => nav('/leads?tab=sources')} />
+        <Line label="Enquiries converted (90 days)" value={pct(funnel.rate)} onClick={() => nav('/leads?stage=won')} />
       </div>
     </Tile>
   )

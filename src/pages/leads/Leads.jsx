@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus, Pencil, Trash2, Search, Eye, Clock } from 'lucide-react'
 import { useApi, useDb, useRun, useSession } from '../../store/hooks.js'
@@ -21,7 +21,7 @@ function AddLeadModal({ onClose, owners }) {
   })
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
   return (
-    <Modal title="Add lead" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={() => { if (run(() => api.leads.create(f), 'Lead added to CRM') !== undefined) onClose() }}>Add lead</Button></>}>
+    <Modal title="Add lead" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!f.name.trim() || !f.phone.trim()} onClick={() => { if (run(() => api.leads.create(f), 'Lead added to CRM') !== undefined) onClose() }}>Add lead</Button></>}>
       <div className="form-grid">
         <Field label="Name"><input className="input" value={f.name} onChange={set('name')} autoFocus placeholder="Full name" /></Field>
         <Field label="Mobile"><input className="input" value={f.phone} onChange={set('phone')} placeholder="10-digit mobile" /></Field>
@@ -91,9 +91,17 @@ export default function Leads() {
   const [editing, setEditing] = useState(null)
   const [losing, setLosing] = useState(null)
   const [deleting, setDeleting] = useState(null)
-  const [stageFilter, setStageFilter] = useState('all')
+  const [stageFilter, setStageFilter] = useState(() => (LEAD_STAGES.some((s) => s.key === sp.get('stage')) ? sp.get('stage') : 'all'))
+  const [sourceFilter, setSourceFilter] = useState(() => (sp.get('source') && SOURCES[sp.get('source')] ? sp.get('source') : ''))
   const [ownerFilter, setOwnerFilter] = useState('')
   const [q, setQ] = useState('')
+
+  useEffect(() => {
+    const st = sp.get('stage')
+    const src = sp.get('source')
+    if (st !== null) setStageFilter(LEAD_STAGES.some((s) => s.key === st) ? st : 'all')
+    if (src !== null) setSourceFilter(SOURCES[src] ? src : '')
+  }, [sp])
 
   const manage = can(user, 'leads.manage')
   const owners = useMemo(() => db.users.filter((u) => ['article', 'senior', 'manager', 'partner'].includes(u.role) && u.active !== false), [db.users])
@@ -102,10 +110,11 @@ export default function Leads() {
     const query = q.trim().toLowerCase()
     return [...leads]
       .filter((l) => (stageFilter === 'all' || l.stage === stageFilter)
+        && (!sourceFilter || l.source?.channel === sourceFilter)
         && (!ownerFilter || l.ownerId === ownerFilter)
         && (!query || `${l.name} ${l.company} ${l.phone} ${l.email} ${l.city}`.toLowerCase().includes(query)))
       .sort((a, b) => b.createdAt - a.createdAt)
-  }, [leads, stageFilter, ownerFilter, q])
+  }, [leads, stageFilter, sourceFilter, ownerFilter, q])
 
   const changeStatus = (l, nextStage) => {
     if (nextStage === l.stage) return
@@ -136,6 +145,10 @@ export default function Leads() {
           <Search size={14} />
           <input style={{ border: 0, outline: 0, background: 'transparent', flex: 1, fontSize: 13 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search leads…" />
         </div>
+        <select className="select" style={{ width: 'auto' }} value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} aria-label="Filter by source">
+          <option value="">All sources</option>
+          {Object.entries(SOURCES).map(([k, s]) => <option key={k} value={k}>{s}</option>)}
+        </select>
         <select className="select" style={{ width: 'auto' }} value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)}>
           <option value="">All owners</option>
           {owners.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}

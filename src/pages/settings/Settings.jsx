@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { NavLink, useParams } from 'react-router-dom'
+import { NavLink, Navigate, useParams } from 'react-router-dom'
 import { Check, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useApi, useDb, useRun, useSession } from '../../store/hooks.js'
 import { PageHeader, Tile, Chip, Button, Field, Toggle, Empty, Avatar, Updated, Modal } from '../../components/ui.jsx'
@@ -343,6 +343,7 @@ const TABS = [
 export default function Settings() {
   const { user } = useSession()
   const raw = (useParams()['*'] || '').split('/')[0]
+  if (['firm', 'branches', 'billing', 'alerts', 'comms', 'rules', 'security', 'portal', 'support', 'data', 'general'].includes(raw)) return <Navigate to="/settings" replace />
   const sub = raw === 'users' ? '' : raw
   const tabs = TABS.filter(([, , ok]) => ok(user))
   const cur = tabs.find(([k]) => k === sub) || (sub === '' ? tabs[0] : null)

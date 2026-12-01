@@ -78,7 +78,7 @@ export function AdminHome() {
     [Building2, 'Active clients', db.entities.filter((e) => ids.has(e.id) && !isFormer(e)).length, '/clients?show=active'],
     [MessageSquare, 'Open client queries', queries.length, '/queries?status=open'],
     [FileWarning, 'Documents awaited', docs.length, '/documents?view=requests&status=open'],
-    [FileSignature, 'Agreement actions', renew.length, '/agreements'],
+    [FileSignature, 'Agreement actions', renew.length, '/clients?tab=agreements'],
   ]
   return (
     <>

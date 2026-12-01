@@ -52,7 +52,7 @@ export default function LeadDetail() {
   const { id } = useParams(); const [sp] = useSearchParams()
   const { db } = useDb(); const { user } = useSession(); const nav = useNavigate(); const api = useApi(); const run = useRun()
   const [note, setNote] = useState(''); const [noteType, setNoteType] = useState('call')
-  const [proposal, setProposal] = useState(false); const [convert, setConvert] = useState(sp.get('convert') === '1')
+  const [proposal, setProposal] = useState(false); const [convert, setConvert] = useState(sp.get('convert') === '1'); const [losing, setLosing] = useState(false)
   const lead = db.leads.find((l) => l.id === id)
   useEffect(() => { markGuide('lead_detail') }, [])
   if (!lead) return <Empty title="Lead not found" />
@@ -69,7 +69,7 @@ export default function LeadDetail() {
           <Button icon={FileSignature} onClick={() => setProposal(true)}>{lead.proposal ? 'Revise proposal' : 'Send proposal'}</Button>
           {lead.proposal?.status === 'sent' && <Button icon={CheckCircle2} onClick={() => run(() => api.leads.acceptProposal(lead.id, 'Client confirmed on call'), 'Acceptance recorded')}>Mark accepted</Button>}
           {can(user, 'leads.convert') && <Button variant="primary" icon={UserPlus} onClick={() => setConvert(true)}>Convert to client</Button>}
-          <Button variant="danger" icon={XCircle} onClick={() => { const r = prompt('Why was this lead lost?'); if (r) run(() => api.leads.markLost(lead.id, r), 'Closed as lost') }}>Lost</Button>
+          <Button variant="danger" icon={XCircle} onClick={() => setLosing(true)}>Lost</Button>
         </>}
         {lead.convertedEntityId && <Button variant="primary" onClick={() => nav(`/clients/${lead.convertedEntityId}`)}>Open client</Button>}
       </div>
@@ -110,7 +110,17 @@ export default function LeadDetail() {
       </div>
       {proposal && <ProposalModal lead={lead} onClose={() => setProposal(false)} />}
       {convert && <Convert lead={lead} onClose={() => setConvert(false)} />}
+      {losing && <LossDetailModal lead={lead} onClose={() => setLosing(false)} />}
     </>
+  )
+}
+function LossDetailModal({ lead, onClose }) {
+  const api = useApi(); const run = useRun()
+  const [reason, setReason] = useState('')
+  return (
+    <Modal title={`Mark lost — ${lead.company || lead.name}`} center onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="danger" disabled={!reason.trim()} onClick={() => { if (run(() => api.leads.markLost(lead.id, reason), 'Closed as lost') !== undefined) onClose() }}>Mark lost</Button></>}>
+      <Field label="Reason"><input className="input" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Price, went with another CA, no response…" /></Field>
+    </Modal>
   )
 }
 function ProposalModal({ lead, onClose }) {

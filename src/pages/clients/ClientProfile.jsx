@@ -5,7 +5,7 @@ import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.j
 import { Tile, Chip, Button, Tabs, Empty, Modal, Field, Toggle, Avatar } from '../../components/ui.jsx'
 import { Ring, Sparkline } from '../../components/viz.jsx'
 import { TaskLine } from '../../components/work.jsx'
-import { canSeeEntity, can } from '../../domain/rbac.js'
+import { canSeeEntity, can, ROLES } from '../../domain/rbac.js'
 import { OB_LABEL } from '../../domain/compliance.js'
 import { invoiceBalance, invoiceState, INV_STATE, EXTRA_STATUS, extraAmount } from '../../domain/billing.js'
 import { monthlySeries } from '../../domain/ledger.js'
@@ -13,7 +13,7 @@ import { obligationRows, queryRows, userName } from '../../state/selectors.js'
 import { clientHealth, HEALTH_BAND } from '../../domain/practice.js'
 import { stateName } from '../../lib/validate.js'
 import { maskPan, maskGstin, maskAcc, maskPhone, inr, inrShort } from '../../lib/format.js'
-import { fmtShort, fmtDate, timeAgo, fyOf, diffDays } from '../../lib/dates.js'
+import { fmtShort, fmtDate, fmtTime, isoOfMs, timeAgo, fyOf, diffDays } from '../../lib/dates.js'
 import { LogExtra } from '../billing/Billing.jsx'
 import ClientOverview from './ClientOverview.jsx'
 import TaxRecords from './TaxRecords.jsx'
@@ -93,7 +93,7 @@ export default function ClientProfile() {
           <Tile title="Extra work">{data.extra.map((x) => <div key={x.id} className="row sb small" style={{ padding: '4px 0' }}><span className="ellipsis">{x.description}</span><span className="row gap-s"><b>{inr(extraAmount(x))}</b><Chip tone={EXTRA_STATUS[x.status].tone}>{EXTRA_STATUS[x.status].label}</Chip></span></div>)}{!data.extra.length && <div className="empty small">None</div>}</Tile>
         </div>
       )}
-      {tab === 'activity' && <Tile><div className="timeline">{data.audit.map((a) => <div key={a.id} className="tl-item"><div className="small"><b>{userName(db, a.actorId)}</b> <span className="muted">{a.summary}</span></div><div className="tiny faint">{timeAgo(a.at)} · {a.action} · {a.ip}</div></div>)}</div>{!data.audit.length && <Empty title="No activity yet" />}</Tile>}
+      {tab === 'activity' && <Tile><div className="timeline">{data.audit.map((a) => <div key={a.id} className="tl-item"><div className="small"><b>{userName(db, a.actorId)}</b> <span className="muted">{a.summary}</span></div><div className="tiny faint">{fmtDate(isoOfMs(a.at))} · {fmtTime(a.at)}{a.actorRole ? ` · ${ROLES[a.actorRole]?.short || a.actorRole}` : ''}</div></div>)}</div>{!data.audit.length && <Empty title="No activity yet" />}</Tile>}
       {log && <LogExtra entityId={id} onClose={() => setLog(false)} />}
       {linkSent && <Modal title="Magic link sent" center onClose={() => setLinkSent(null)} footer={<a className="btn primary" href={`#/portal/m/${linkSent}`} target="_blank" rel="noreferrer" onClick={() => setLinkSent(null)}><ExternalLink size={14} />Open as client (demo)</a>}><p className="small">{c?.name} received a {c?.whatsappConsent?.given ? 'WhatsApp' : 'email'} message with a secure link valid for 30 days. They sign in with an OTP — no password.</p><p className="tiny faint mono mt-s">#/portal/m/{linkSent}</p></Modal>}
     </>

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Search, Mic, Sparkles, Building2, ListTodo, Receipt, Megaphone, FileText, ArrowRight, Send, CornerDownLeft } from 'lucide-react'
 import { useApi, useDb, useSession, useToday, useRun } from '../store/hooks.js'
 import { parseCommand, draftReminder } from '../domain/nl.js'
-import { visibleEntityIds, canSeeEntity } from '../domain/rbac.js'
+import { visibleEntityIds, canSeeEntity, can } from '../domain/rbac.js'
 import { obligationRows, obligationBucket, visibleTasks, entityName, userName } from '../state/selectors.js'
 import { OB_LABEL } from '../domain/compliance.js'
 import { TASK_STATUS } from '../domain/tasks.js'
@@ -122,7 +122,7 @@ export default function CommandBar({ onClose, voice, setTheme }) {
     else if (parsed.intent === 'voucher') out.push({ group: 'Action', icon: Receipt, label: `New ${parsed.type.replace('_', ' ')} voucher${parsed.entity ? ` — ${parsed.entity.tradeName}` : ''}`, run: () => go(parsed.entity?.booksEnabled ? `/accounting/${parsed.entity.id}/voucher?type=${parsed.type}` : '/accounting') })
     else if (parsed.intent === 'report') out.push({ group: 'Action', icon: Receipt, label: `Open ${parsed.chips[1].v} — ${parsed.entity.tradeName}`, run: () => go(parsed.entity.booksEnabled ? (['tb', 'pnl', 'bs', 'cf'].includes(parsed.report) ? `/accounting/${parsed.entity.id}/reports?r=${parsed.report}` : `/accounting/${parsed.entity.id}/${parsed.report === 'bank' ? 'banking' : parsed.report}`) : `/clients/${parsed.entity.id}`) })
     else if (parsed.intent === 'books') out.push({ group: 'Action', icon: Receipt, label: `Open books — ${parsed.entity.tradeName}`, run: () => go(parsed.entity.booksEnabled ? `/accounting/${parsed.entity.id}` : `/clients/${parsed.entity.id}`) })
-    else if (parsed.intent === 'capacity') out.push({ group: 'Action', icon: ListTodo, label: 'Open team capacity heatmap', run: () => go('/work/board') })
+    else if (parsed.intent === 'capacity') out.push({ group: 'Action', icon: ListTodo, label: 'Open team capacity heatmap', run: () => go(can(user, 'tasks.assign') ? '/work/board' : '/work/kanban') })
     else if (parsed.intent === 'navigate') out.push({ group: 'Action', icon: ArrowRight, label: `Go to ${parsed.chips[0].v}`, run: () => go(parsed.to) })
     else if (parsed.intent === 'theme') out.push({ group: 'Action', icon: Sparkles, label: `Switch to ${parsed.theme} mode`, run: () => { setTheme(parsed.theme); onClose() } })
     if (t.length >= 2) {

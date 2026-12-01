@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { NavLink, useNavigate, useParams } from 'react-router-dom'
+import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Plus, Trash2, Wrench, Search, Pencil, RotateCcw, Laptop, Monitor, Smartphone, KeyRound, CreditCard, Package } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
 import { PageHeader, Tile, Chip, Button, Field, Empty, Avatar, Confirm, Seg, Modal } from '../../components/ui.jsx'
@@ -252,6 +252,7 @@ const VIEWS = { '': MyDay, attendance: Attendance, leave: Requests, payslips: ()
 export default function People() {
   const { user } = useSession()
   const tab = (useParams()['*'] || '').split('/')[0]
+  if (['team', 'workload', 'timesheets', 'performance', 'training', 'qr', 'handover'].includes(tab)) return <Navigate to="/people" replace />
   const main = MAIN.filter(([, , ok]) => ok(user))
   const current = tab === 'payroll' ? 'payslips' : tab
   const allowed = tab === 'payroll' ? can(user, 'payroll.view') || user.role === 'partner' : main.some(([k]) => k === tab)

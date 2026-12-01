@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Sparkles, FileSignature, MessageCircleQuestion } from 'lucide-react'
+import { LayoutDashboard, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Sparkles, MessageCircleQuestion } from 'lucide-react'
 import { useApi, useDb, useSession, useToast, useToday } from '../store/hooks.js'
 import { resetDemo } from '../store/index.js'
 import { can, ROLES, STAFF_ROLES } from '../domain/rbac.js'
@@ -29,7 +29,6 @@ export function navFor(user) {
     { to: '/documents', label: 'Documents', icon: FolderOpen, show: can(user, 'documents.view'), key: 'docs' },
     { to: '/billing', label: 'Billing', icon: Receipt, show: can(user, 'billing.view') },
     { to: '/comms', label: 'Communication', icon: MessagesSquare, show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
-    { to: '/agreements', label: 'Agreements', icon: FileSignature, show: can(user, 'clients.view') },
     { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, show: can(user, 'comms.view') },
     { to: '/knowledge', label: 'Knowledge', icon: Library, show: can(user, 'knowledge.view') },
     { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, show: can(user, 'reports.view') },

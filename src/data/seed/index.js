@@ -26,7 +26,7 @@ import { seedAgreements } from './agreements.js'
 import { seedQueries } from './queries.js'
 import { seedTaxRecords } from './taxrecords.js'
 
-export const SEED_VERSION = 21
+export const SEED_VERSION = 22
 
 export function buildSeed(today = todayIso()) {
   const curFy = fyOf(today)
