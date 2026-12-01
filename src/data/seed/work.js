@@ -92,6 +92,7 @@ export function seedWork(db, { curFy, today }) {
     [`e_bluepeak|mgt7|${PREV}`]: { status: 'in_progress' },
     [`e_rao|mgt7|${PREV}`]: { status: 'in_progress' },
     [`e_kavya|llp_f8|${PREV}`]: { status: 'changes_requested', comment: 'Solvency statement figures do not match the finalised books — please refresh.' },
+    [`e_kavya|itr_audit|${PREV}`]: { status: 'in_progress' },
   }
   const W_FROM = addDays(today, -30), W_TO = addDays(today, 24)
   const tasks = []; const requests = []

@@ -65,7 +65,7 @@ export default function Login() {
           <div className="col gap-s">
             <span className="tiny faint">Other entry points</span>
             <a className="persona" href="#/site/llp-registration?utm_source=google&utm_medium=cpc&utm_campaign=llp_bengaluru" target="_blank" rel="noreferrer"><Globe size={20} /><span className="grow"><b className="small">Firm website (LLP registration page)</b><span className="tiny muted" style={{ display: 'block' }}>Enquiry form + chatbot → CRM lead</span></span><ExternalLink size={14} /></a>
-            <a className="persona" href="#/portal/m/demo-sharma" target="_blank" rel="noreferrer"><Smartphone size={20} /><span className="grow"><b className="small">Client portal — Sharma Traders</b><span className="tiny muted" style={{ display: 'block' }}>Magic link + OTP, mobile-first</span></span><ExternalLink size={14} /></a>
+            <a className="persona" href="#/portal/m/demo-sharma" target="_blank" rel="noreferrer"><Smartphone size={20} /><span className="grow"><b className="small">Client portal — Sharma Traders</b><span className="tiny muted" style={{ display: 'block' }}>Magic link + OTP, client workspace</span></span><ExternalLink size={14} /></a>
           </div>
         </div>
       </section>

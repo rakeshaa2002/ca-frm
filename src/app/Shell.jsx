@@ -53,7 +53,7 @@ function PersonaMenu({ open, onClose }) {
             <Avatar name={u.name} size={30} /><span className="grow"><b className="small" style={{ display: 'block' }}>{u.name}</b><span className="tiny muted">{ROLES[u.role]?.label || u.role} · {u.title}</span></span>
           </button>
         )))}
-        <div className="tiny faint" style={{ padding: '8px 6px 6px' }}>Client portal (magic link, opens a mobile view)</div>
+        <div className="tiny faint" style={{ padding: '8px 6px 6px' }}>Client portal (magic link + OTP)</div>
         {db.portalLinks.slice(0, 3).map((l) => { const c = db.users.find((u) => u.id === l.userId); return <a key={l.token} className="persona" style={{ marginBottom: 6 }} href={`#/portal/m/${l.token}`} target="_blank" rel="noreferrer"><Avatar name={c?.name || '?'} size={30} /><span className="grow"><b className="small" style={{ display: 'block' }}>{c?.name}</b><span className="tiny muted">{c?.title}</span></span><ExternalLink size={14} /></a> })}
         <div className="divider" />
         <Button size="sm" icon={RefreshCw} onClick={() => { if (confirm('Reset all demo data to the original seed? Changes made in this browser are discarded.')) { resetDemo(); location.hash = '#/login'; location.reload() } }}>Reset demo data</Button>

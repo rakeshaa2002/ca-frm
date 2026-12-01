@@ -183,7 +183,7 @@ describe('Approval workflow (maker-checker)', () => {
     assert.ok(store.get().notifications.some((n) => n.userId === t.assigneeId && n.body.includes('Recheck ITC')))
   })
   test('full chain junior → senior → manager → CA, then client OTP, then filing with evidence', () => {
-    const t = store.get().tasks.find((x) => x.entityId === 'e_bluepeak' && x.title.startsWith('GSTR-3B'))
+    const t = store.get().tasks.find((x) => x.entityId === 'e_bluepeak' && x.title.startsWith('GSTR-3B') && x.status === 'changes_requested')
     const a = as(t.assigneeId)
     a.work.transition(t.id, 'resume'); a.work.transition(t.id, 'submit')
     as(t.reviewers.senior).work.transition(t.id, 'approve')
