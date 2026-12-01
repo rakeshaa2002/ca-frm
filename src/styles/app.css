@@ -244,8 +244,20 @@ button.kpi:active { transform: translateY(0) scale(0.99); }
 
 /* Login, portal, website */
 .login { min-height: 100%; display: grid; grid-template-columns: 1.1fr 1fr; position: relative; z-index: 1; }
-.login-hero { padding: 56px; display: flex; flex-direction: column; justify-content: space-between; background: linear-gradient(160deg, color-mix(in oklab, var(--accent) 88%, #000), color-mix(in oklab, var(--accent) 55%, #1d1b3a)); color: #fff; }
-.login-hero h1 { font-size: 34px; line-height: 1.15; letter-spacing: -0.6px; font-weight: 650; }
+.login-hero {
+  position: relative;
+  padding: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-image:
+    linear-gradient(155deg, rgba(6, 36, 34, 0.88) 0%, rgba(10, 46, 43, 0.72) 52%, rgba(9, 28, 34, 0.85) 100%),
+    url('../assets/ca-login-bg.jpg');
+  background-size: cover;
+  background-position: right center;
+  color: #fff;
+}
+.login-hero h1 { font-size: 34px; line-height: 1.15; letter-spacing: -0.6px; font-weight: 650; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.28); }
 .persona { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-solid); text-align: left; width: 100%; transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease; }
 .persona:hover { border-color: var(--accent-line); box-shadow: var(--shadow); }
 .persona:active { transform: scale(0.99); }
