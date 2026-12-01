@@ -19,7 +19,7 @@ export default function DemoGuide({ onClose }) {
   const sharma3b = db.tasks.find((t) => t.entityId === 'e_sharma' && t.title.startsWith('GSTR-3B') && !['filed', 'archived'].includes(t.status))
   const STEPS = [
     ['Partner dashboard', 'Due work, approvals, overdue documents and revenue leakage on the Executive Radar.', seen('partner_home'), as('u_rajiv', '/'), 'As partner'],
-    ['Website enquiry', 'Open the LLP registration page and submit the form (or use the chatbot).', ev((a) => a.action === 'lead.created'), () => window.open('#/site/llp-registration?utm_source=google&utm_medium=cpc&utm_campaign=llp_bengaluru', '_blank'), 'Open site', true],
+    ['New lead in CRM', 'Add a new client enquiry directly in Leads CRM.', ev((a) => a.action === 'lead.created'), as('u_rajiv', '/leads?new=1'), 'Add lead'],
     ['Lead in CRM', 'See source, UTM, consent and the auto-assigned owner.', seen('lead_detail'), as('u_rajiv', '/leads'), 'Open leads'],
     ['Convert to client', 'Accept the proposal and convert — engagement, checklist and task chain appear.', ev((a) => a.action === 'lead.convert'), as('u_rajiv', '/leads'), 'Convert'],
     ['Payment voucher', 'In Sharma Traders’ books enter a payment (F5) and watch the ledger effect.', ev((a) => /^voucher\.(post|approve_post)/.test(a.action) || (a.action === 'voucher.post' && a.entityId === 'e_sharma')), as('u_rajiv', '/accounting/e_sharma/voucher?type=payment'), 'Open books'],

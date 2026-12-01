@@ -27,7 +27,6 @@ const Billing = lazyPage(() => import('../pages/billing/Billing.jsx'))
 const People = lazyPage(() => import('../pages/people/People.jsx'))
 const Reports = lazyPage(() => import('../pages/reports/Reports.jsx'))
 const Settings = lazyPage(() => import('../pages/settings/Settings.jsx'))
-const Site = lazyPage(() => import('../pages/site/Site.jsx'))
 const Portal = lazyPage(() => import('../pages/portal/Portal.jsx'))
 
 const ICON = { ok: CheckCircle2, bad: XCircle, warn: AlertTriangle, info: Info }
@@ -48,13 +47,13 @@ export default function App() {
     setToasts((t) => [...t.slice(-3), { id, msg, tone }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === 'bad' ? 6000 : 3800)
   }, [])
-  const isPublic = loc.pathname.startsWith('/site') || loc.pathname.startsWith('/portal')
+  const isPublic = loc.pathname.startsWith('/portal')
   return (
     <SessionCtx.Provider value={session}>
       <ToastCtx.Provider value={toast}>
         <Suspense fallback={<Loading />}>
           <Routes>
-            <Route path="/site/*" element={<Site />} />
+            <Route path="/site/*" element={<Navigate to="/login" replace />} />
             <Route path="/portal/*" element={<Portal />} />
             <Route path="/login" element={<Login />} />
             <Route path="/*" element={session.userId ? <Shell /> : <Navigate to="/login" replace state={{ from: loc.pathname }} />}>

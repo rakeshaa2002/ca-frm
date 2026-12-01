@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ShieldCheck, Globe, Smartphone, ExternalLink, Lock } from 'lucide-react'
+import { ShieldCheck, Smartphone, ExternalLink, Lock } from 'lucide-react'
 import { useDb, useSessionState, api, useToast } from '../store/hooks.js'
 import { ROLES, STAFF_ROLES } from '../domain/rbac.js'
 import { Avatar, Button, Field } from '../components/ui.jsx'
@@ -69,7 +69,6 @@ export default function Login() {
           )}
           <div className="col gap-s">
             <span className="tiny faint">Quick access</span>
-            <a className="persona" href="#/site/llp-registration?utm_source=google&utm_medium=cpc&utm_campaign=llp_bengaluru" target="_blank" rel="noreferrer"><Globe size={20} /><span className="grow"><b className="small">Firm website — LLP registration</b><span className="tiny muted" style={{ display: 'block' }}>Public enquiry form synced to Leads CRM</span></span><ExternalLink size={14} /></a>
             <a className="persona" href="#/portal/m/demo-sharma" target="_blank" rel="noreferrer"><Smartphone size={20} /><span className="grow"><b className="small">Client portal — Sharma Traders</b><span className="tiny muted" style={{ display: 'block' }}>Magic link + OTP client workspace</span></span><ExternalLink size={14} /></a>
           </div>
         </div>
