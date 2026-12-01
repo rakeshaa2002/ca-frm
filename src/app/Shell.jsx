@@ -13,6 +13,7 @@ import Assistant from './Assistant.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import CheckInButton from './CheckInButton.jsx'
 import CaLogo from '../components/CaLogo.jsx'
+import { CallsProvider } from './Calls.jsx'
 
 export function navFor(user) {
   if (!user) return []
@@ -134,6 +135,7 @@ export default function Shell() {
   const items = navFor(user)
   const unread = unreadFor(db, user.id).length
   return (
+    <CallsProvider user={user}>
     <div className={`app ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
       <aside className="side">
         <div className="brand">
@@ -181,5 +183,6 @@ export default function Shell() {
       {cmd && <CommandBar voice={cmd.voice} onClose={() => setCmd(null)} setTheme={setTheme} />}
       <Assistant open={assistant} onOpen={() => setAssistant(true)} onClose={() => setAssistant(false)} />
     </div>
+    </CallsProvider>
   )
 }

@@ -3,8 +3,9 @@
 import { can, visibleEntityIds, LEVELS, canSeeEntity } from '../domain/rbac.js'
 import { isOpen, riskOf } from '../domain/tasks.js'
 import { invoiceBalance, invoiceState, invoicePaid, invoicePeriod, paidState, extraAmount } from '../domain/billing.js'
-import { CLIENT_CHANNELS, channelMessages, unanswered, respondBy, queryWait } from '../domain/comms.js'
+import { CHAT_CHANNELS, CLIENT_CHANNELS, channelMessages, unanswered, respondBy, queryWait } from '../domain/comms.js'
 import { queryNo } from '../domain/queries.js'
+import { canOpenChat, clientRoom, dmOther, getRoom, isDm, lastSeen } from '../domain/chat.js'
 import { familyOf, fyOfKey, groupOf, itrForm } from '../domain/taxrecords.js'
 import { obligationState, effectiveDue } from '../domain/compliance.js'
 import { docStatus, homeFor, OPEN_REQ } from '../domain/documents.js'
@@ -416,16 +417,19 @@ export function conversations(db, user, nowMs = Date.now()) {
     const groups = new Map()
     for (const m of db.communications) {
       if (!m.entityId || !ids.has(m.entityId) || m.template === 'query_reply') continue
-      const channel = CLIENT_CHANNELS.includes(m.channel) ? m.channel : 'note'
+      const channel = CHAT_CHANNELS.includes(m.channel) ? 'portal' : CLIENT_CHANNELS.includes(m.channel) ? m.channel : 'note'
       groups.set(`${channel}:${m.entityId}`, { channel, entityId: m.entityId })
     }
     for (const [id, { channel, entityId }] of groups) {
       const list = channel === 'note' ? db.communications.filter((m) => m.entityId === entityId && !CLIENT_CHANNELS.includes(m.channel)).sort((a, b) => a.at - b.at) : channelMessages(db, entityId, channel)
       const waiting = channel === 'note' ? [] : unanswered(list)
       const open = new Set(waiting)
+      const room = channel === 'portal' ? getRoom(db, clientRoom(entityId)) : null
+      const seen = room ? lastSeen(db, room, user) : 0
       add({
+        channelId: room?.id, unread: room ? list.filter((m) => m.direction === 'in' && !m.auto && m.at > seen).length : 0,
         id, kind: channel === 'note' ? 'note' : 'client', channel: channel === 'note' ? 'internal' : channel, entityId, title: entityName(db, entityId), sub: channel === 'note' ? 'Internal notes' : '', subject: list.filter((m) => m.subject).at(-1)?.subject || '',
-        messages: list.map((m) => ({ id: m.id, at: m.at, side: channel === 'note' ? 'note' : m.direction === 'in' ? 'in' : 'out', by: m.direction === 'in' ? null : m.from, text: m.body, subject: m.subject, auto: m.auto, status: m.status, waiting: open.has(m) })),
+        messages: list.map((m) => ({ id: m.id, at: m.at, side: channel === 'note' ? 'note' : m.direction === 'in' ? 'in' : 'out', by: m.direction === 'in' ? null : m.from, text: m.body, subject: m.subject, auto: m.auto, status: m.status, waiting: open.has(m), via: m.channel === 'whatsapp' ? 'WhatsApp' : '', file: m.file, replyTo: m.replyTo, call: m.call })),
       }, waiting.length ? { since: waiting[0].at, dueAt: respondBy(waiting[0].at) } : null)
     }
     for (const q of db.queries || []) {
@@ -439,9 +443,18 @@ export function conversations(db, user, nowMs = Date.now()) {
   }
   if (can(user, 'chat.use')) {
     for (const c of db.chat?.channels || []) {
-      if ((c.members && !c.members.includes(user.id)) || (c.entityId && !ids.has(c.entityId))) continue
-      add({ id: `team:${c.id}`, kind: 'team', channel: 'internal', entityId: c.entityId || null, title: `#${c.name}`, sub: c.entityId ? 'Team chat about this client' : 'Team chat',
-        messages: (db.chat.messages || []).filter((m) => m.channelId === c.id).sort((a, b) => a.at - b.at).map((m) => ({ id: m.id, at: m.at, side: m.by === user.id ? 'out' : 'in', by: m.by, text: m.text })) }, null)
+      if (!canOpenChat(db, user, c)) continue
+      const list = (db.chat.messages || []).filter((m) => m.channelId === c.id).sort((a, b) => a.at - b.at).map((m) => ({ id: m.id, at: m.at, side: m.by === user.id ? 'out' : 'in', by: m.by, text: m.text, call: m.call, file: m.file, replyTo: m.replyTo, deleted: m.deleted }))
+      const seen = lastSeen(db, c, user)
+      const unread = list.filter((m) => m.by !== user.id && !m.deleted && m.at > seen).length
+      if (isDm(c)) {
+        if (!list.length && !c.openedBy?.includes(user.id)) continue // only the other person has opened it, and nothing has been sent
+        const other = dmOther(c, user.id)
+        add({ id: `team:${c.id}`, kind: 'dm', channel: 'direct', channelId: c.id, entityId: null, otherId: other, title: userName(db, other), sub: '', messages: list, unread }, null)
+        continue
+      }
+      add({ id: `team:${c.id}`, kind: 'team', channel: 'internal', channelId: c.id, unread, entityId: c.entityId || null, title: `#${c.name}`, sub: c.entityId ? 'Team chat about this client' : 'Team chat',
+        messages: list }, null)
     }
   }
   return out.sort((a, b) => b.lastAt - a.lastAt)

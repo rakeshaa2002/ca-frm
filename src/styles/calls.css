@@ -1,0 +1,24 @@
+/* Calls: the ringing card (above everything) and the call window (below the header menus; can be dragged and made smaller).
+   Both start at the top right, clear of the floating assistant button and the toasts. */
+.call-card { position: fixed; z-index: 55; top: 72px; right: 20px; width: 340px; max-width: calc(100vw - 24px); max-height: calc(100vh - 92px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-solid); box-shadow: var(--shadow-lg); }
+.call-card.window { z-index: 4; }
+.call-card.window.small { width: 300px; gap: 6px; padding: 8px 12px; }
+.call-card.small .call-grid, .call-card.small .call-demo { display: none; } /* hidden media keeps playing */
+.call-card.small .call-bar .icon-btn { width: 34px; height: 34px; }
+.call-head { gap: 8px; cursor: grab; touch-action: none; user-select: none; }
+.call-head:active { cursor: grabbing; }
+.call-card.ring { z-index: 70; gap: 4px; border-color: var(--accent); animation: call-ring 1.4s ease-in-out infinite; }
+.call-card.ring.below { top: auto; bottom: 90px; }
+@keyframes call-ring { 50% { box-shadow: 0 0 0 6px var(--accent-soft), var(--shadow-lg); } }
+@media (prefers-reduced-motion: reduce) { .call-card.ring { animation: none; } }
+.call-grid { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.call-grid.n1 { grid-template-columns: minmax(0, 1fr); }
+.call-tile { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: #14171d; }
+.call-tile video { width: 100%; height: 100%; object-fit: cover; }
+.call-tile video.mirror { transform: scaleX(-1); }
+.call-name { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 11.5px; }
+.call-bar { display: flex; justify-content: center; gap: 12px; }
+.call-bar .icon-btn { width: 42px; height: 42px; border-radius: 50%; background: var(--sunken); }
+.call-bar .icon-btn.off { background: var(--warn-soft); color: var(--warn); }
+.call-bar .icon-btn.end { background: #c23b31; color: #fff; }
+@media (max-width: 560px) { .call-card, .call-card.window.small { right: 12px; top: 66px; width: calc(100vw - 24px); max-width: none; } }

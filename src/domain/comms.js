@@ -2,7 +2,10 @@
 import { addBusinessHours } from '../lib/dates.js'
 
 export const RESPONSE_HOURS = { high: 4, normal: 16, low: 40 } // business hours (Mon–Sat, 10:00–19:00)
-export const CHANNELS = { whatsapp: 'WhatsApp', email: 'Email', portal: 'Portal & queries', internal: 'Internal' }
+// The lists on the Communication page. There is no WhatsApp list: WhatsApp messages (automatic reminders, older
+// messages) are shown in the client's chat, so none are lost and they still wait for a reply.
+export const CHANNELS = { portal: 'Clients', internal: 'Team', direct: 'Direct', email: 'Email' }
+export const CHAT_CHANNELS = ['portal', 'whatsapp']
 export const CLIENT_CHANNELS = ['whatsapp', 'email', 'portal'] // messages the client can see
 export const SEND_CHANNELS = [...CLIENT_CHANNELS, 'note'] // a note stays inside the firm
 export const respondBy = (ms, priority = 'normal') => addBusinessHours(ms, RESPONSE_HOURS[priority] || RESPONSE_HOURS.normal)
@@ -12,7 +15,9 @@ export const respondBy = (ms, priority = 'normal') => addBusinessHours(ms, RESPO
 export function unanswered(messages) {
   let waiting = []
   for (const m of messages) {
-    if (m.direction === 'in') { if (!m.auto && !m.noReply) waiting.push(m) }
+    // a finished call is a reply; a client's unanswered call needs one; our own unanswered call changes nothing
+    if (m.call) { if (m.call.outcome === 'done') waiting = []; else if (m.direction === 'in' && m.call.outcome !== 'lost' && !m.noReply) waiting.push(m) }
+    else if (m.direction === 'in') { if (!m.auto && !m.noReply) waiting.push(m) }
     else if (!m.auto && m.status !== 'failed') waiting = []
   }
   return waiting
@@ -27,6 +32,6 @@ export function queryWait(q) {
   return { since, dueAt: q.firstResponseAt || q.fromFirm ? respondBy(since, q.priority) : q.slaDueAt }
 }
 
-// One client's messages on one channel, oldest first. Query replies are also copied to the portal history;
+// One client's messages on one channel, oldest first. The client chat (portal) includes the WhatsApp messages. Query replies are also copied to the portal history;
 // they belong to their query, so they are left out here and never count as an answer to another message.
-export const channelMessages = (db, entityId, channel) => db.communications.filter((m) => m.entityId === entityId && m.channel === channel && m.template !== 'query_reply').sort((a, b) => a.at - b.at)
+export const channelMessages = (db, entityId, channel) => db.communications.filter((m) => m.entityId === entityId && (CHAT_CHANNELS.includes(channel) ? CHAT_CHANNELS.includes(m.channel) : m.channel === channel) && m.template !== 'query_reply').sort((a, b) => a.at - b.at)

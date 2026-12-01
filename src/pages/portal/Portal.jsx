@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   LayoutDashboard, FolderOpen, ShieldCheck, CalendarClock, Receipt, MessagesSquare,
-  Upload, CheckCircle2, CreditCard, Camera, FileUp, Smartphone, Lock, Send, LogOut,
+  Upload, CheckCircle2, CreditCard, Camera, FileUp, Smartphone, Lock, LogOut,
   QrCode, Clock, PanelLeftClose, PanelLeft, Menu, Sun, Moon, Building2, FileText, ArrowRight,
 } from 'lucide-react'
 import { useDb, api, useToast } from '../../store/hooks.js'
@@ -10,6 +10,9 @@ import { bindActor } from '../../store/api/index.js'
 import { Avatar, Button, Chip, Empty, IconButton, Modal, PageHeader, Seg, Tile } from '../../components/ui.jsx'
 import { Ring } from '../../components/viz.jsx'
 import CaLogo from '../../components/CaLogo.jsx'
+import { CallsProvider } from '../../app/Calls.jsx'
+import { clientRoom, getRoom, lastSeen } from '../../domain/chat.js'
+import PortalChat from './PortalChat.jsx'
 import { progressOf, TASK_STATUS } from '../../domain/tasks.js'
 import { invoiceBalance, extraAmount } from '../../domain/billing.js'
 import { gstSummary } from '../../domain/ledger.js'
@@ -218,9 +221,8 @@ export default function Portal() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [filingFilter, setFilingFilter] = useState('all')
-  const [pay, setPay] = useState(null); const [approve, setApprove] = useState(null); const [msg, setMsg] = useState('')
+  const [pay, setPay] = useState(null); const [approve, setApprove] = useState(null)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light')
-  const threadEndRef = useRef(null)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -235,10 +237,6 @@ export default function Portal() {
   const userId = sess && (!token || sess.token === token) ? sess.userId : null
   const user = db.users.find((u) => u.id === userId)
   const capi = useMemo(() => (userId ? bindActor(api, userId) : null), [userId])
-
-  useEffect(() => {
-    if (tab === 'messages' && threadEndRef.current) threadEndRef.current.scrollTop = threadEndRef.current.scrollHeight
-  }, [tab, db.communications.length])
 
   if (!token && !user) {
     return (
@@ -287,7 +285,8 @@ export default function Portal() {
   const due = invoices.filter((v) => invoiceBalance(v) > 0.5)
   const dueTotal = due.reduce((s, v) => s + invoiceBalance(v), 0)
   const totalBilled = invoices.reduce((s, v) => s + (v.total || 0), 0)
-  const msgs = db.communications.filter((m) => m.entityId === entity.id && ['portal', 'whatsapp', 'email'].includes(m.channel)).sort((a, b) => a.at - b.at).slice(-40)
+  const seenAt = lastSeen(db, getRoom(db, clientRoom(entity.id)), user)
+  const newMsgs = db.communications.filter((m) => m.entityId === entity.id && m.channel === 'portal' && m.direction === 'out' && !m.auto && m.template !== 'query_reply' && m.at > seenAt).length
   const openWork = tasks.filter((t) => !['filed', 'completed'].includes(t.status))
   const filedCount = tasks.filter((t) => ['filed', 'completed'].includes(t.status)).length
   const active = tasks.filter((t) => t.status !== 'filed' || Date.now() - (t.filedAt || 0) < 20 * 86400000).slice(0, 8)
@@ -302,10 +301,6 @@ export default function Portal() {
     if (!db.books.settings[entity.id] || !/^\d{4}-\d{2}$/.test(k || '')) return null
     return gstSummary(db.books, entity.id, { from: `${k}-01`, to: monthEnd(`${k}-01`) })
   }
-  const sendMsg = () => {
-    if (!msg.trim()) return
-    try { capi.portal.message(msg); setMsg('') } catch (e) { toast(e.message, 'bad') }
-  }
 
   const NAV = [
     { key: 'home', label: 'Dashboard', icon: LayoutDashboard },
@@ -313,7 +308,7 @@ export default function Portal() {
     { key: 'approve', label: 'Approvals', icon: ShieldCheck, count: approveCount, hot: approveCount > 0 },
     { key: 'filings', label: 'Filings & Work', icon: CalendarClock, count: openWork.length },
     { key: 'pay', label: 'Billing', icon: Receipt, count: due.length, hot: due.length > 0 },
-    { key: 'messages', label: 'Messages & Queries', icon: MessagesSquare, count: pendingQueries, hot: pendingQueries > 0 },
+    { key: 'messages', label: 'Messages & Queries', icon: MessagesSquare, count: pendingQueries + newMsgs, hot: pendingQueries + newMsgs > 0 },
   ]
 
   const filteredFilings = tasks.filter((t) => {
@@ -332,6 +327,7 @@ export default function Portal() {
   ].slice(0, 6)
 
   return (
+    <CallsProvider user={user}>
     <div className={`app ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
       <aside className="side">
         <div className="brand">
@@ -671,24 +667,8 @@ export default function Portal() {
 
             {tab === 'messages' && (
               <>
-                <PageHeader title="Messages & queries" subtitle={`Direct messages and tracked queries with ${db.firm.name}. Private to ${entity.tradeName}.`} />
-                <div className="grid g2" style={{ alignItems: 'start' }}>
-                  <Tile title="Messages with your CA" action={<span className="tiny faint">End-to-end private</span>}>
-                    <div className="thread" ref={threadEndRef} style={{ height: 380, maxHeight: 380, marginBottom: 12 }}>
-                      {!msgs.length && <Empty icon={MessagesSquare} title="No messages yet">Send a quick note to your engagement team below.</Empty>}
-                      {msgs.map((m) => (
-                        <div key={m.id} className={`bubble ${m.direction === 'in' ? 'out' : 'in'}`}>
-                          <div className="tiny faint">{m.direction === 'in' ? 'You' : db.firm.shortName} · {timeAgo(m.at)}</div>
-                          {m.body}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="row">
-                      <input className="input" value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendMsg()} placeholder="Message your CA team…" />
-                      <Button variant="primary" icon={Send} disabled={!msg.trim()} onClick={sendMsg}>Send</Button>
-                    </div>
-                  </Tile>
-
+                <div className="ch-portal-grid">
+                  <PortalChat key={entity.id} user={user} entity={entity} capi={capi} />
                   <div className="col gap-l">
                     <QueryBox entity={entity} capi={capi} queries={myQueries} />
                   </div>
@@ -718,6 +698,7 @@ export default function Portal() {
       )}
       {pay && <PayModal pay={pay} setPay={setPay} capi={capi} entity={entity} />}
     </div>
+    </CallsProvider>
   )
 }
 

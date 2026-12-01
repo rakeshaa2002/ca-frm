@@ -7,6 +7,8 @@ import { RESPONSE_HOURS } from '../../domain/comms.js'
 import { AGREEMENT_TYPES } from '../../domain/agreements.js'
 import { QUERY_CATEGORIES, QUERY_STATUS, nextQueryNo, queryAssignees, queryNo, resolveBlock } from '../../domain/queries.js'
 import { containsPii } from '../../domain/chatbot.js'
+import { chatExtra } from './helpers.js'
+import { CALL_KINDS, callOver, callText, canOpenChat, chatLink, chatPeople, dmId, dmOther, dmPeople, fileLabel, getRoom, isClientRoom, isDm, isLive, liveCall, messagePreview, ringList } from '../../domain/chat.js'
 import { uid } from '../../lib/rng.js'
 import { fyOf, nextFy, addDays, fmtDate } from '../../lib/dates.js'
 
@@ -26,21 +28,153 @@ export function practiceApi(ctx) {
   const noPii = (text) => { if (containsPii(text)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in queries') }
   const linkFor = (d, eid) => d.portalLinks.find((l) => l.entityId === eid)?.token || 'secure link'
   const varsFor = (d, e, extra = {}) => ({ client: e.tradeName, contact: e.contacts?.[0]?.name?.split(' ')[0] || 'Sir/Madam', firm: d.firm.name, link: linkFor(d, e.id), month: new Date(today()).toLocaleString('en-IN', { month: 'long', year: 'numeric' }), ...extra })
+  // a channel, DM or client chat this person can open; a DM also needs the other person to still be active
+  const openChat = (d, u, channelId, { active = true } = {}) => {
+    const ch = getRoom(d, channelId) || fail('NOT_FOUND', 'Chat not found')
+    if (!isClientRoom(ch)) requirePerm(u, 'chat.use', 'use team chat')
+    if (!canOpenChat(d, u, ch)) fail('FORBIDDEN', 'You are not a member of this chat')
+    if (active && isDm(ch) && !dmPeople(d, u).some((x) => x.id === dmOther(ch, u.id))) fail('FORBIDDEN', 'This person can no longer use chat')
+    return ch
+  }
+  const getCall = (d, id) => (d.calls || []).find((c) => c.id === id) || fail('NOT_FOUND', 'Call not found')
+  // End a call and leave one line in its chat. `lost`: nobody ended it properly (the browser closed).
+  const endCall = (d, c, { lost = false } = {}) => {
+    c.outcome = c.answeredAt ? (lost ? 'lost' : 'done') : c.declined.length ? 'declined' : 'missed'
+    c.endedAt = now(); c.in = []
+    const room = getRoom(d, c.channelId); const caller = d.users.find((x) => x.id === c.by)
+    const info = { kind: c.kind, outcome: c.outcome }
+    if (isClientRoom(room)) Object.assign(comm(d, { entityId: room.entityId, channel: 'portal', direction: caller?.role === 'client' ? 'in' : 'out', from: c.by, body: callText(c) }), { call: info })
+    else if (room) d.chat.messages.push({ id: uid('cm'), channelId: c.channelId, by: c.by, at: now(), text: callText(c), mentions: [], call: info })
+    if (c.outcome === 'missed') for (const id of c.ring || []) if (!c.declined.includes(id) && d.users.find((x) => x.id === id)?.role !== 'client') notify(d, id, { type: 'dm', title: `${callText(c)} from ${caller?.name}`, body: '', link: chatLink(c.channelId) })
+  }
+  const dropOut = (d, c, userId) => {
+    if (c.endedAt || !c.in.includes(userId)) return false
+    c.in = c.in.filter((id) => id !== userId)
+    if (callOver(d, c)) endCall(d, c)
+    return true
+  }
+  // one call at a time per person
+  const leaveOthers = (d, userId, keepId = null) => { for (const c of d.calls || []) if (c.id !== keepId) dropOut(d, c, userId) }
+  const where = (d, c) => { const room = getRoom(d, c.channelId); return c.dm ? 'a direct chat' : c.client ? `the ${d.entities.find((e) => e.id === room?.entityId)?.tradeName} chat` : `#${room?.name}` }
   return {
-    // ── Internal team chat ──
-    postChat(actorId, channelId, text) {
-      return tx(actorId, 'chat.post', (d, u) => {
+    // ── Internal team chat and direct messages ──
+    openDm(actorId, otherId) {
+      return tx(actorId, 'chat.open_dm', (d, u) => {
         requirePerm(u, 'chat.use', 'use team chat')
-        const ch = (d.chat?.channels || []).find((c) => c.id === channelId) || fail('NOT_FOUND', 'Channel not found')
-        if (ch.entityId) requireEntity(d, u, ch.entityId)
-        if (ch.members && !ch.members.includes(u.id)) fail('FORBIDDEN', 'You are not a member of this channel')
-        if (!text?.trim()) fail('VALIDATION', 'Message is empty')
-        if (/\b[A-Z]{5}\d{4}[A-Z]\b/.test(text)) fail('VALIDATION', 'Do not paste PAN numbers into chat — refer to the client record instead')
-        const mentions = [...text.matchAll(/@(\w+)/g)].map((m) => d.users.find((x) => x.name.toLowerCase().replace(/^ca\s+/, '').startsWith(m[1].toLowerCase()))?.id).filter(Boolean)
-        const msg = { id: uid('cm'), channelId, by: u.id, at: now(), text: text.trim(), mentions }
+        if (!dmPeople(d, u).some((x) => x.id === otherId)) fail('VALIDATION', 'Choose an active staff member')
+        const id = dmId(u.id, otherId)
+        d.chat ||= { channels: [], messages: [] }
+        let ch = d.chat.channels.find((c) => c.id === id)
+        if (!ch) { ch = { id, name: '', kind: 'dm', members: [u.id, otherId], openedBy: [] }; d.chat.channels.push(ch) }
+        if (!ch.openedBy.includes(u.id)) ch.openedBy.push(u.id)
+        return done(id, { summary: 'Direct chat opened' })
+      })
+    },
+    createGroup(actorId, { name = '', members = [] } = {}) {
+      return tx(actorId, 'chat.create_group', (d, u) => {
+        requirePerm(u, 'chat.use', 'use team chat')
+        const clean = name.trim().replace(/^#/, '').slice(0, 40)
+        if (clean.length < 2) fail('VALIDATION', 'Add a group name')
+        if (containsPii(clean)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in the group name')
+        d.chat ||= { channels: [], messages: [] }
+        if (d.chat.channels.some((c) => c.name?.toLowerCase() === clean.toLowerCase())) fail('DUPLICATE', 'A group with this name already exists')
+        const others = [...new Set(members)].filter((id) => id !== u.id); const allowed = new Set(dmPeople(d, u).map((x) => x.id))
+        if (!others.length || others.some((id) => !allowed.has(id))) fail('VALIDATION', 'Choose active staff members for the group')
+        const id = uid('ch')
+        d.chat.channels.push({ id, name: clean, kind: 'team', members: [u.id, ...others], createdBy: u.id })
+        for (const x of others) notify(d, x, { type: 'dm', title: `${u.name} added you to #${clean}`, body: '', link: chatLink(id) })
+        return done(id, { summary: `Chat group #${clean} created (${others.length + 1} people)` })
+      })
+    },
+    // Read receipts and unread counts. Not audited: it would fill the log. Also clears this chat's notifications.
+    seenChat(actorId, roomId) {
+      const d0 = ctx.db(); const u0 = d0.users.find((x) => x.id === actorId)
+      if (!canOpenChat(d0, u0, getRoom(d0, roomId))) fail('FORBIDDEN', 'You are not a member of this chat')
+      return ctx.store.transact((d) => {
+        d.chatReads ||= {}
+        d.chatReads[roomId] = { ...d.chatReads[roomId], [actorId]: now() }
+        const links = [chatLink(roomId), `/comms?tab=team&ch=${roomId}`]
+        for (const n of d.notifications) if (n.userId === actorId && !n.read && links.includes(n.link)) n.read = true
+      })
+    },
+    // Your own message in staff chat, for everyone in it. Client chats are the firm's record, so nothing there can be deleted.
+    deleteChat(actorId, messageId) {
+      return tx(actorId, 'chat.delete', (d, u) => {
+        const m = (d.chat?.messages || []).find((x) => x.id === messageId) || fail('NOT_FOUND', 'Only messages in staff chat can be deleted')
+        openChat(d, u, m.channelId, { active: false })
+        if (m.by !== u.id) fail('FORBIDDEN', 'You can delete only your own messages')
+        if (m.call || m.deleted) fail('INVALID_TRANSITION', 'This message cannot be deleted')
+        // notifications carry a preview of the text, so clear those too
+        const preview = messagePreview(m).slice(0, 100); const links = [chatLink(m.channelId), `/comms?tab=team&ch=${m.channelId}`]
+        for (const n of d.notifications) if (links.includes(n.link) && n.body === preview) n.body = 'Message deleted'
+        const fileId = m.file?.id || null
+        Object.assign(m, { deleted: true, text: '', file: null, replyTo: null, mentions: [] })
+        return done(fileId, { summary: 'Chat message deleted by its sender' })
+      })
+    },
+    postChat(actorId, channelId, text = '', extra = {}) {
+      return tx(actorId, 'chat.post', (d, u) => {
+        const ch = openChat(d, u, channelId)
+        if (isClientRoom(ch)) fail('VALIDATION', 'Client messages are sent from the client chat')
+        const more = chatExtra(extra, (id) => d.chat.messages.some((m) => m.id === id && m.channelId === channelId && !m.deleted))
+        if (!text?.trim() && !more.file) fail('VALIDATION', 'Message is empty')
+        if (containsPii(text)) fail('VALIDATION', 'Do not paste PAN or Aadhaar numbers into chat. Refer to the client record instead')
+        // only people who can open this chat can be mentioned, because the notification shows part of the message
+        const people = isDm(ch) ? [] : chatPeople(d, ch)
+        const mentions = [...text.matchAll(/@(\w+)/g)].map((m) => people.find((x) => x.name.toLowerCase().replace(/^ca\s+/, '').startsWith(m[1].toLowerCase()))?.id).filter(Boolean)
+        const msg = { id: uid('cm'), channelId, by: u.id, at: now(), text: text.trim(), mentions, ...more }
         d.chat.messages.push(msg)
         for (const m of mentions) if (m !== u.id) notify(d, m, { type: 'mention', title: `${u.name} mentioned you in #${ch.name}`, body: text.slice(0, 100), link: `/comms?tab=team&ch=${channelId}` })
-        return done(msg.id, { summary: `Team chat message in #${ch.name}` })
+        if (isDm(ch)) notify(d, dmOther(ch, u.id), { type: 'dm', title: `Message from ${u.name}`, body: (msg.text || fileLabel(msg.file)).slice(0, 100), link: chatLink(ch.id) })
+        return done(msg.id, { summary: isDm(ch) ? 'Direct message sent' : `Team chat message in #${ch.name}` }) // the text of a DM never goes into the audit log
+      })
+    },
+    // ── Audio and video calls in staff and client chats (the sound and video themselves: lib/callRoom.js) ──
+    startCall(actorId, channelId, kind) {
+      return tx(actorId, 'call.start', (d, u) => {
+        const ch = openChat(d, u, channelId)
+        if (!Object.hasOwn(CALL_KINDS, kind)) fail('VALIDATION', 'Choose an audio or a video call')
+        d.calls ||= []
+        for (const c of d.calls) if (!c.endedAt && !isLive(c, now())) endCall(d, c, { lost: true })
+        const live = liveCall(d, channelId, now())
+        if (live?.in.some((id) => id !== u.id)) fail('CONFLICT', 'A call is already going on here. Join it instead')
+        if (live) endCall(d, live, { lost: true }) // left over from this person's closed browser
+        const ring = ringList(d, ch, u); const client = isClientRoom(ch)
+        if (client && !ring.length) fail('VALIDATION', u.role === 'client' ? 'Nobody in your CA team can take calls right now. Please send a message' : 'This client has not used the portal yet. Send them a magic link first')
+        leaveOthers(d, u.id)
+        const c = { id: uid('call'), channelId, dm: isDm(ch), client, kind, by: u.id, startedAt: now(), answeredAt: null, endedAt: null, outcome: null, in: [u.id], ring, declined: [] }
+        d.calls.unshift(c)
+        if (d.calls.length > 200) d.calls.length = 200
+        if (!c.dm && !client) for (const x of chatPeople(d, ch)) if (x.id !== u.id) notify(d, x.id, { type: 'call', title: `${CALL_KINDS[kind]} started in #${ch.name}`, body: `${u.name} started it. Open the channel to join`, link: chatLink(channelId) })
+        return done(c.id, { summary: `${CALL_KINDS[kind]} started in ${where(d, c)}` })
+      })
+    },
+    joinCall(actorId, id) {
+      return tx(actorId, 'call.join', (d, u) => {
+        const c = getCall(d, id)
+        openChat(d, u, c.channelId)
+        if (!isLive(c, now())) fail('INVALID_TRANSITION', 'This call has ended')
+        leaveOthers(d, u.id, c.id)
+        if (!c.in.includes(u.id)) c.in.push(u.id)
+        if (u.id !== c.by && !c.answeredAt) c.answeredAt = now()
+        return done(c.kind, { summary: `Joined a call in ${where(d, c)}` })
+      })
+    },
+    declineCall(actorId, id) {
+      return tx(actorId, 'call.decline', (d, u) => {
+        const c = getCall(d, id)
+        openChat(d, u, c.channelId, { active: false })
+        if (!c.ring?.includes(u.id) || c.declined.includes(u.id) || c.answeredAt || c.endedAt) fail('INVALID_TRANSITION', 'This call is no longer ringing')
+        c.declined.push(u.id)
+        if (c.ring.every((id) => c.declined.includes(id))) endCall(d, c) // the others may still answer
+        return done(true, { summary: 'Call declined' })
+      })
+    },
+    // Leaving a call that has already ended does nothing, so closing the tab twice is safe.
+    leaveCall(actorId, id) {
+      return tx(actorId, 'call.leave', (d, u) => {
+        const c = getCall(d, id)
+        return done(dropOut(d, c, u.id), { summary: `Left a call in ${where(d, c)}` })
       })
     },
     // ── Client queries (tracked with SLA) ──

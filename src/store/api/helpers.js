@@ -4,6 +4,9 @@ import { addDays, msOf, fyOf, diffDays } from '../../lib/dates.js'
 import { SERVICES, TEMPLATES, DOC_TYPES } from '../../data/templates.js'
 import { generateObligations, ruleSetsFor } from '../../domain/compliance.js'
 import { TEAMS } from '../../data/seed/entities.js'
+import { checkChatFile } from '../../domain/chat.js'
+import { fail } from '../../domain/errors.js'
+
 
 const SERVICE_TEAM = { llp_registration: 'roc', company_incorporation: 'roc', roc_annual: 'roc', llp_annual: 'roc', stat_audit: 'audit', bookkeeping: 'books' }
 export function defaultTeam(service, ownerId) {
@@ -60,3 +63,18 @@ export function generateForEntity(d, entity, { today, now, coversCategory }) {
 export const portalToken = () => `ml_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`
 export const daysFromNow = (today, n) => addDays(today, n)
 export const tsOf = msOf
+
+// The attachment and quoted message of a chat message, keeping only known fields. `inChat(id)`: the quoted message is in the same chat.
+export function chatExtra({ file = null, replyTo = null } = {}, inChat) {
+  const out = {}
+  if (file) {
+    const problem = checkChatFile(file)
+    if (problem) fail('VALIDATION', problem)
+    out.file = file.voice ? { id: file.id, type: file.type, size: file.size, voice: true, secs: Math.round(file.secs) } : { id: file.id, name: file.name.trim().slice(0, 120), type: file.type, size: file.size }
+  }
+  if (replyTo) {
+    if (!inChat(replyTo)) fail('VALIDATION', 'The message you are replying to is no longer available')
+    out.replyTo = replyTo
+  }
+  return out
+}

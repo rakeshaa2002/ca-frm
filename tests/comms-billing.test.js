@@ -43,16 +43,16 @@ describe('Who is waiting for a reply', () => {
   })
   test('overdue conversations are always among the awaiting ones, and time alone makes one overdue', () => {
     for (const c of convs()) if (c.overdue) assert.ok(c.awaiting && c.dueAt < Date.now())
-    const c = conv('whatsapp:e_kavya')
+    const c = conv('portal:e_kavya')
     assert.ok(c.awaiting && !c.overdue)
-    assert.equal(conv('whatsapp:e_kavya', 'u_rajiv', c.dueAt + 1).overdue, true)
+    assert.equal(conv('portal:e_kavya', 'u_rajiv', c.dueAt + 1).overdue, true)
   })
   test('replying clears it on that channel only; a new client message starts it again', () => {
     const before = convs().filter((c) => c.awaiting).length
     as('u_rajiv').clients.sendMessage({ entityId: 'e_kavya', channel: 'email', body: 'Sent by email', subject: 'DSC' })
-    assert.equal(conv('whatsapp:e_kavya').awaiting, true)
-    as('u_rajiv').clients.sendMessage({ entityId: 'e_kavya', channel: 'whatsapp', body: 'Download the DSC now' })
-    assert.equal(conv('whatsapp:e_kavya').awaiting, false)
+    assert.equal(conv('portal:e_kavya').awaiting, true)
+    as('u_rajiv').clients.sendMessage({ entityId: 'e_kavya', channel: 'portal', body: 'Download the DSC now' }) // in-app reply to a WhatsApp message
+    assert.equal(conv('portal:e_kavya').awaiting, false)
     assert.equal(convs().filter((c) => c.awaiting).length, before - 1)
     as('c_vinod').portal.message('Can you call me today?')
     assert.equal(conv('portal:e_sharma').awaiting, true)
@@ -69,12 +69,15 @@ describe('Who is waiting for a reply', () => {
     assert.ok(!conv('portal:e_sharma').messages.some((x) => x.text.startsWith('Re: ')))
   })
   test('"no reply needed" clears it once, and a client upload never needs a reply', () => {
-    assert.equal(as('u_rajiv').clients.noReplyNeeded('e_kavya', 'whatsapp'), 1)
-    assert.equal(conv('whatsapp:e_kavya').awaiting, false)
-    assert.throws(() => as('u_rajiv').clients.noReplyNeeded('e_kavya', 'whatsapp'), /Nothing here/)
+    assert.equal(as('u_rajiv').clients.noReplyNeeded('e_kavya', 'portal'), 1)
+    assert.equal(conv('portal:e_kavya').awaiting, false)
+    assert.throws(() => as('u_rajiv').clients.noReplyNeeded('e_kavya', 'portal'), /Nothing here/)
+    const waiting = () => conv('portal:e_sharma').messages.filter((m) => m.waiting).length
+    const before = waiting()
     const r = as('c_vinod').docs.upload({ entityId: 'e_sharma', file: { name: 'a.pdf', size: 10 } })
     api.docs.finishScan(r.docId, r.version)
-    assert.equal(conv('portal:e_sharma').awaiting, false)
+    assert.ok(conv('portal:e_sharma').messages.some((m) => /^Uploaded/.test(m.text)))
+    assert.equal(waiting(), before, 'the upload adds nothing to reply to')
   })
 })
 
@@ -153,7 +156,7 @@ describe('Billing', () => {
     initial.communications.push({ id: 'cm_t', entityId: inv.entityId, channel: 'whatsapp', direction: 'in', at: Date.now() - 1000, body: 'Please call me', auto: false, status: 'received' })
     start(initial)
     as('u_lakshmi').billing.sendReminder(inv.id)
-    assert.equal(conv(`whatsapp:${inv.entityId}`).awaiting, true)
+    assert.equal(conv(`portal:${inv.entityId}`).awaiting, true)
   })
   test('period: what was entered wins, then the month, quarter or year in the lines', () => {
     const l = (...d) => ({ lines: d.map((desc) => ({ desc })) })

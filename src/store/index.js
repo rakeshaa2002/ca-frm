@@ -3,6 +3,7 @@
 import { createStore, loadPersisted } from './core.js'
 import { createApi } from './api/index.js'
 import { buildSeed, SEED_VERSION } from '../data/seed/index.js'
+import { clearFiles } from '../lib/chatFiles.js'
 
 const KEY = 'caos.v1.db'
 const storage = typeof localStorage !== 'undefined' ? safeStorage() : null
@@ -25,6 +26,7 @@ if (typeof window !== 'undefined') {
 
 export function resetDemo() {
   store.replace(buildSeed())
+  clearFiles().catch((e) => console.warn('chat files', e))
   try { sessionStorage.clear() } catch { /* ignore */ }
 }
 export const STORAGE_KEY = KEY

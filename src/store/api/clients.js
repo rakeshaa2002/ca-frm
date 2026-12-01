@@ -8,7 +8,7 @@ import { containsPii } from '../../domain/chatbot.js'
 import { uid } from '../../lib/rng.js'
 import { SERVICES } from '../../data/templates.js'
 import { coversCategory } from '../../data/seed/entities.js'
-import { createEngagement, defaultTeam, generateForEntity, portalToken } from './helpers.js'
+import { createEngagement, defaultTeam, generateForEntity, portalToken, chatExtra } from './helpers.js'
 
 export function clientsApi(ctx) {
   const { tx, done, now, today, notify, comm } = ctx
@@ -129,17 +129,20 @@ export function clientsApi(ctx) {
         return done(token, { target: { type: 'client', id: entityId }, entityId, summary: `Magic-link portal invite sent to ${c.name} via ${c.whatsappConsent?.given ? 'WhatsApp' : 'email'} (valid 30 days)` })
       })
     },
-    sendMessage(actorId, { entityId, channel, body, subject = '', taskId = null }) {
+    sendMessage(actorId, { entityId, channel, body = '', subject = '', taskId = null, file = null, replyTo = null }) {
       return tx(actorId, 'comm.send', (d, u) => {
         requirePerm(u, 'comms.view', 'send messages to clients')
         requireEntity(d, u, entityId)
         if (!SEND_CHANNELS.includes(channel)) fail('VALIDATION', 'Choose WhatsApp, email, the portal or an internal note')
-        if (!body?.trim()) fail('VALIDATION', 'Message is empty')
+        if (file && channel !== 'portal') fail('VALIDATION', 'Files can be sent only in the client chat')
+        const more = chatExtra({ file, replyTo }, (id) => channelMessages(d, entityId, channel).some((m) => m.id === id))
+        if (!body?.trim() && !more.file) fail('VALIDATION', 'Message is empty')
         if (containsPii(`${subject} ${body}`)) fail('VALIDATION', 'Do not put PAN or Aadhaar numbers in messages or notes')
         const e = ent(d, entityId)
         const c = e.contacts?.[0]
         if (channel === 'whatsapp' && !c?.whatsappConsent?.given) fail('CONSENT', `${c?.name || 'Client'} has not consented to WhatsApp (or opted out) — use email or the portal`)
         const m = comm(d, { entityId, taskId, channel, from: u.id, body: body.trim(), subject, status: channel === 'note' ? 'logged' : 'sent' })
+        Object.assign(m, more)
         return done(m.id, { target: { type: 'client', id: entityId }, entityId, summary: channel === 'note' ? `Internal note added for ${e.tradeName}` : `${channel} message sent to ${e.tradeName}` })
       })
     },

@@ -1,5 +1,8 @@
 // Admin: branding, website CMS, support access, backups/restore drill, data export (portability),
 // session/MFA and notifications (blueprint §1, §13, §16).
+import { chatExtra } from './helpers.js'
+import { channelMessages } from '../../domain/comms.js'
+import { fileLabel } from '../../domain/chat.js'
 import { fail } from '../../domain/errors.js'
 import { requirePerm, can, STAFF_ROLES, ROLES, BASE_ROLES, ALL_PERMS, ROLE_SCOPES, PARTNER_LOCKED_PERMS, PARTNER_ONLY_PERMS, cloneRoles, syncRoles } from '../../domain/rbac.js'
 import { recordClientApproval } from '../../domain/tasks.js'
@@ -355,12 +358,14 @@ export function adminApi(ctx) {
           return done(l.status, { target: { type: 'letter', id: l.id }, entityId: l.entityId, summary: `Engagement letter ${l.fy} ${l.status} by client${accept ? ' (OTP verified)' : ''}` })
         })
       },
-      message(clientUserId, text) {
+      message(clientUserId, text = '', extra = {}) {
         return tx(clientUserId, 'portal.message', (d, u) => {
-          if (!text?.trim()) fail('VALIDATION', 'Message is empty')
-          comm(d, { entityId: u.entityId, channel: 'portal', direction: 'in', from: u.id, body: text.trim() })
+          if (u.role !== 'client') fail('FORBIDDEN', 'Only clients send messages from the portal')
+          const more = chatExtra(extra, (id) => channelMessages(d, u.entityId, 'portal').some((m) => m.id === id))
+          if (!text?.trim() && !more.file) fail('VALIDATION', 'Message is empty')
+          Object.assign(comm(d, { entityId: u.entityId, channel: 'portal', direction: 'in', from: u.id, body: text.trim() }), more)
           const g = d.engagements.find((x) => x.entityId === u.entityId)
-          notify(d, g?.team?.preparer || 'u_rajiv', { type: 'message', title: `Message from ${u.name}`, body: text.slice(0, 100), link: `/comms?c=portal:${u.entityId}` })
+          notify(d, g?.team?.preparer || 'u_rajiv', { type: 'message', title: `Message from ${u.name}`, body: (text.trim() || fileLabel(more.file)).slice(0, 100), link: `/comms?c=portal:${u.entityId}` })
           return done(true, { entityId: u.entityId, summary: 'Secure message sent from client portal' })
         })
       },
