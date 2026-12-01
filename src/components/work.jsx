@@ -2,14 +2,14 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ChevronRight, ShieldAlert } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../store/hooks.js'
-import { TASK_STATUS, availableActions, canApproveTask, riskOf, levelLabel, progressOf } from '../domain/tasks.js'
+import { TASK_STATUS, availableActions, canApproveTask, riskOf, levelLabel, progressOf, isOpen } from '../domain/tasks.js'
 import { can, LEVELS } from '../domain/rbac.js'
-import { workload, nextWorkingDays } from '../domain/people.js'
+import { workload, nextWorkingDays, onLeave } from '../domain/people.js'
 import { entityName, userName } from '../state/selectors.js'
-import { fmtWeekday, fmtShort } from '../lib/dates.js'
-import { inrP } from '../lib/format.js'
+import { fmtShort } from '../lib/dates.js'
+import { inrP, pct } from '../lib/format.js'
 import { Chip, DueChip, Avatar, Button, Modal, Field } from './ui.jsx'
-import { Ring, Heatmap } from './viz.jsx'
+import { Ring, Bar } from './viz.jsx'
 
 export function TaskStatus({ task, today }) {
   const s = TASK_STATUS[task.status]
@@ -126,16 +126,67 @@ export function TaskLine({ task, actions = true, showClient = true, showOwner = 
     </div>
   )
 }
-export function CapacityHeatmap({ userIds, days = 8, onCell }) {
-  const { db } = useDb(); const today = useToday()
+export function CapacityHeatmap({ userIds, days = 5, onCell }) {
+  const { db } = useDb(); const today = useToday(); const nav = useNavigate()
   const cols = useMemo(() => nextWorkingDays(db, today, days), [db, today, days])
   const grid = useMemo(() => workload(db, userIds, cols, today), [db, userIds, cols, today])
-  const rows = userIds.map((id) => { const u = db.users.find((x) => x.id === id); return { key: id, label: u?.name.replace(/^CA /, ''), title: `${u?.name} · ${u?.title}` } })
+  const rows = useMemo(() => userIds.map((id) => {
+    const u = db.users.find((x) => x.id === id)
+    const hours = cols.reduce((s, d) => s + (grid[id]?.[d]?.hours || 0), 0)
+    const capacity = cols.reduce((s, d) => s + (grid[id]?.[d]?.capacity || 0), 0)
+    const util = capacity ? hours / capacity : (hours ? 2 : 0)
+    const mine = db.tasks.filter((t) => isOpen(t) && t.assigneeId === id)
+    const overdue = mine.filter((t) => t.dueDate && t.dueDate < today && t.status !== 'approved').length
+    const leaveToday = onLeave(db, id, today)
+    return { id, u, hours, capacity, util, open: mine.length, overdue, leaveToday }
+  }).sort((a, b) => b.util - a.util), [db, userIds, cols, grid, today])
+
+  const over = rows.filter((r) => r.util > 1).length
+  const spare = rows.filter((r) => !r.leaveToday && r.util < 0.6).length
+  const statusOf = (r) => {
+    if (r.leaveToday && r.capacity === 0) return ['On leave', 'info']
+    if (r.util > 1) return ['Overloaded', 'bad']
+    if (r.util > 0.85) return ['Near full', 'warn']
+    return ['Available', 'ok']
+  }
+
   return (
-    <div>
-      <Heatmap rows={rows} cols={cols.map((d) => ({ key: d, label: `${fmtWeekday(d)[0]}${d.slice(8)}`, title: fmtShort(d) }))} onCell={onCell}
-        cell={(r, c) => { const g = grid[r.key][c.key]; return { util: g.util, capacity: g.capacity, text: g.capacity ? `${Math.round(g.util * 100)}` : g.leave ? 'L' : '—', title: `${r.label} · ${fmtShort(c.key)}: ${g.hours.toFixed(1)} h of ${g.capacity} h${g.leave ? ' (on leave)' : ''}` } }} />
-      <div className="row tiny faint mt-s" style={{ gap: 14 }}><span>% of daily capacity booked by open tasks</span><span>L = approved leave</span><span style={{ color: 'var(--bad)' }}>red = over capacity</span></div>
+    <div className="col gap-s">
+      <div className="row wrap gap-s mb-s">
+        <Chip tone={over ? 'bad' : 'ok'} dot>{over ? `${over} team member${over > 1 ? 's' : ''} overloaded` : 'Workload balanced'}</Chip>
+        <span className="tiny muted">{spare} {spare === 1 ? 'person has' : 'people have'} spare bandwidth over the next {cols.length} working days ({fmtShort(cols[0])} – {fmtShort(cols.at(-1))})</span>
+      </div>
+      {rows.map((r) => {
+        const [label, tone] = statusOf(r)
+        return (
+          <div
+            key={r.id}
+            className="list-item click"
+            style={{ padding: '8px 10px', borderRadius: 12, background: 'var(--sunken)' }}
+            onClick={() => (onCell ? onCell({ key: r.id }, { key: cols[0] }) : nav(`/work?owner=${r.id}`))}
+            title={`${r.u?.name}: ${r.hours.toFixed(1)} h booked of ${r.capacity} h over ${cols.length} working days`}
+          >
+            <Avatar name={r.u?.name || '?'} size={30} />
+            <div style={{ minWidth: 150, flex: '0 1 190px' }}>
+              <b className="small ellipsis" style={{ display: 'block' }}>{r.u?.name.replace(/^CA /, '')}</b>
+              <span className="tiny muted">
+                {r.open} open {r.open === 1 ? 'task' : 'tasks'}
+                {r.overdue > 0 ? <span style={{ color: 'var(--bad)', fontWeight: 600 }}> · {r.overdue} overdue</span> : ''}
+              </span>
+            </div>
+            <div className="grow" style={{ minWidth: 110 }}>
+              <Bar value={Math.min(1, r.util)} tone={r.util > 1 ? 'bad' : r.util > 0.85 ? 'warn' : 'ok'} height={9} />
+              <div className="row sb tiny faint" style={{ marginTop: 3 }}>
+                <span>{r.hours.toFixed(1)} h booked</span>
+                <span>of {r.capacity} h available</span>
+              </div>
+            </div>
+            <b className="small num" style={{ minWidth: 42, textAlign: 'right', color: r.util > 1 ? 'var(--bad)' : undefined }}>{pct(r.util)}</b>
+            <Chip tone={tone} dot>{label}</Chip>
+          </div>
+        )
+      })}
+      <div className="tiny faint mt-s">Calculated from remaining hours on open tasks ÷ available working hours (Sundays, holidays and leave excluded). Click any person to open their tasks.</div>
     </div>
   )
 }

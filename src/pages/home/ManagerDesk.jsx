@@ -1,17 +1,17 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, ListTodo, ShieldAlert, FileWarning, FileUp, ClipboardCheck, Clock, ArrowRight } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Modal, Avatar } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Modal, Avatar, Empty } from '../../components/ui.jsx'
 import { CapacityHeatmap, TaskStatus, AnomalyList } from '../../components/work.jsx'
 import { Bar } from '../../components/viz.jsx'
-import { visibleTasks, todayBuckets, approvalsFor, entityName, docsPending, bottlenecks } from '../../state/selectors.js'
+import { visibleTasks, todayBuckets, approvalsFor, entityName, docsPending, bottlenecks, workYear, upcomingDeadlines, teamToday } from '../../state/selectors.js'
 import { teamOf } from '../../domain/rbac.js'
 import { isOpen } from '../../domain/tasks.js'
 import { workload, nextWorkingDays, remainingHours } from '../../domain/people.js'
 import { detectAnomalies } from '../../domain/anomalies.js'
-import { fyOf, fmtShort } from '../../lib/dates.js'
-import { firstName } from '../../lib/format.js'
+import { fyOf, fmtShort, fmtWeekday } from '../../lib/dates.js'
+import { firstName, pct } from '../../lib/format.js'
 import VoucherReview from '../accounting/VoucherReview.jsx'
 
 export function AllocationBoard({ members }) {
@@ -66,26 +66,131 @@ export default function ManagerDesk() {
   const b = todayBuckets(tasks, today)
   const approvals = approvalsFor(db, user)
   const docs = docsPending(db, user, today)
+  const wy = useMemo(() => workYear(tasks, today), [tasks, today])
+  const deadlines = useMemo(() => upcomingDeadlines(db, today, user, 14), [db, today, user])
+  const att = useMemo(() => teamToday(db, today), [db, today])
+  const bList = useMemo(() => bottlenecks(db, today, user), [db, today, user])
   const anomalies = useMemo(() => {
     const fy = fyOf(today)
     return Object.keys(db.books.settings).filter((eid) => eid !== db.firm.entityId && tasks.some((t) => t.entityId === eid)).flatMap((eid) => detectAnomalies(db.books, eid, { from: fy.start, to: today }).map((a) => ({ ...a, entityId: eid, entityName: entityName(db, eid) })))
       .sort((a, c) => ({ high: 0, medium: 1, low: 2 }[a.severity] - { high: 0, medium: 1, low: 2 }[c.severity]))
   }, [db, tasks, today])
+
+  const blocked = tasks.filter((t) => t.status === 'blocked').length
+  const missingDocs = docs.filter((r) => r.status !== 'uploaded').length
+  const uploadsToReview = docs.filter((r) => r.status === 'uploaded').length
+  const due7 = b.next7.length + b.dueToday.length
+
   const kpis = [
-    ['Team open', tasks.filter(isOpen).length, '/work?scope=team'], ['Blocked', tasks.filter((t) => t.status === 'blocked').length, '/work?status=blocked&scope=team'],
-    ['Missing documents', docs.filter((r) => r.status !== 'uploaded').length, '/documents?view=requests&status=open'], ['Uploads to review', docs.filter((r) => r.status === 'uploaded').length, '/documents?view=requests&status=uploaded'],
-    ['Review queue', approvals.length, '/work/review'], ['Due next 7 days', b.next7.length + b.dueToday.length, '/work?bucket=next7&scope=team'],
+    [ListTodo, 'Team open', tasks.filter(isOpen).length, `${b.overdue.length} overdue`, b.overdue.length ? 'var(--bad)' : undefined, '/work?scope=team'],
+    [ShieldAlert, 'Blocked', blocked, blocked ? 'Needs unblocking' : 'No blockers', blocked ? 'var(--bad)' : undefined, '/work?status=blocked&scope=team'],
+    [FileWarning, 'Missing documents', missingDocs, missingDocs ? 'Requested from clients' : 'All received', missingDocs ? 'var(--warn)' : undefined, '/documents?view=requests&status=open'],
+    [FileUp, 'Uploads to review', uploadsToReview, uploadsToReview ? 'Verify client uploads' : 'Nothing pending', uploadsToReview ? 'var(--accent)' : undefined, '/documents?view=requests&status=uploaded'],
+    [ClipboardCheck, 'Review queue', approvals.length, approvals.length ? 'Waiting for sign-off' : 'All signed off', approvals.length ? 'var(--violet)' : undefined, '/work/review'],
+    [Clock, 'Due next 7 days', due7, `${b.dueToday.length} due today`, due7 ? 'var(--warn)' : undefined, '/work?bucket=next7&scope=team'],
   ]
+
   return (
     <>
-      <PageHeader title={`${firstName(user.name)}’s desk`} subtitle="Team bandwidth, allocation and quality control before sign-off." />
-      <div className="grid g3 mb" style={{ gridTemplateColumns: 'repeat(6, minmax(0,1fr))' }}>{kpis.map(([l, v, to]) => <button key={l} className="kpi" onClick={() => nav(to)}><span className="v">{v}</span><span className="l">{l}</span></button>)}</div>
+      <PageHeader
+        title={`${firstName(user.name)}’s desk`}
+        subtitle="Team workload, filing progress, deadlines, and quality control at a glance."
+        actions={<Button icon={ClipboardCheck} variant="primary" onClick={() => nav('/work/review')}>Open review queue ({approvals.length})</Button>}
+      />
+
+      <div className="grid mb" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))' }}>
+        {kpis.map(([I, l, v, sub, color, to]) => (
+          <Tile key={l} onClick={() => nav(to)}>
+            <div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div>
+            <div className="big-num" style={{ color }}>{v}</div>
+            <div className="tiny faint">{sub}</div>
+          </Tile>
+        ))}
+      </div>
+
       <div className="bento mb">
-        <div className="s8"><Tile title="Team capacity heatmap — next 8 working days"><CapacityHeatmap userIds={team.map((u) => u.id)} /></Tile></div>
-        <div className="s4"><Tile title={`Review queue · ${approvals.length}`} action={<Button size="xs" onClick={() => nav('/work/review')}>Open</Button>}>{approvals.slice(0, 6).map((a) => <div key={a.kind + a.id} className="list-item click" onClick={() => nav(a.link)}><Chip tone="violet">{a.kind}</Chip><span className="grow small ellipsis"><b>{a.title}</b><span className="tiny muted" style={{ display: 'block' }}>{a.entityId ? entityName(db, a.entityId) : ''} · {a.sub}</span></span></div>)}{!approvals.length && <div className="empty small">All reviewed</div>}</Tile></div>
+        <div className="s7">
+          <Tile title="Team workload — next 5 working days" action={<Button size="xs" onClick={() => nav('/work/board')}>Reassign board</Button>}>
+            <div className="row wrap gap-s mb-s">
+              <Chip tone="ok" dot>Present {att.present.length}/{att.total}</Chip>
+              <Chip tone="info">On leave {att.leave.length}</Chip>
+              {att.wfh.length > 0 && <Chip tone="info">WFH {att.wfh.length}</Chip>}
+              {att.client.length > 0 && <Chip tone="violet">At client site {att.client.length}</Chip>}
+            </div>
+            <CapacityHeatmap userIds={team.map((u) => u.id)} />
+          </Tile>
+        </div>
+
+        <div className="s5">
+          <Tile title={`Review queue · ${approvals.length}`} action={<Button size="xs" onClick={() => nav('/work/review')}>Open</Button>}>
+            {approvals.slice(0, 6).map((a) => (
+              <div key={a.kind + a.id} className="list-item click" onClick={() => nav(a.link)}>
+                <Chip tone="violet">{a.kind}</Chip>
+                <span className="grow small ellipsis">
+                  <b>{a.title}</b>
+                  <span className="tiny muted" style={{ display: 'block' }}>{a.entityId ? entityName(db, a.entityId) : ''} · {a.sub}</span>
+                </span>
+                <ArrowRight size={13} className="faint" />
+              </div>
+            ))}
+            {!approvals.length && <Empty title="All reviewed">Your approval queue is clear.</Empty>}
+          </Tile>
+        </div>
+
+        <div className="s6">
+          <Tile title="Filings & work by service" action={<Button size="xs" onClick={() => nav('/work')}>All tasks</Button>}>
+            <div className="row wrap gap-s mb-s">
+              <Chip tone="ok" dot>Completed {wy.completed}</Chip>
+              <Chip tone="info">In process {wy.inprocess}</Chip>
+              {wy.overdue > 0 && <Chip tone="bad" dot pulse>{wy.overdue} overdue</Chip>}
+            </div>
+            <div className="col gap-s">
+              {wy.byCategory.slice(0, 6).map((c) => {
+                const ratio = c.total ? c.done / c.total : 0
+                return (
+                  <div key={c.name} className="click" onClick={() => nav('/work')} style={{ padding: '4px 0' }}>
+                    <div className="row sb small mb-s">
+                      <b>{c.name}</b>
+                      <span className="muted num">{c.done}/{c.total} ({pct(ratio)})</span>
+                    </div>
+                    <Bar value={ratio} tone={ratio >= 0.8 ? 'ok' : ratio >= 0.4 ? 'accent' : 'warn'} height={8} />
+                  </div>
+                )
+              })}
+              {!wy.byCategory.length && <Empty title="No service deliverables tracked yet" />}
+            </div>
+          </Tile>
+        </div>
+
+        <div className="s6">
+          <Tile title="Upcoming deadlines — next 14 days" action={<Button size="xs" onClick={() => nav('/compliance')}>Calendar</Button>}>
+            {!deadlines.length ? <Empty title="No statutory due dates in the next 14 days" /> : (
+              <div className="col gap-s">
+                {deadlines.slice(0, 5).map((d) => (
+                  <div key={d.date} className="due-row" onClick={() => nav('/compliance')}>
+                    <div className={`due-date ${d.days <= 2 ? 'soon' : ''}`}>
+                      <b>{d.date.slice(8)}</b>
+                      <span>{fmtWeekday(d.date).slice(0, 3)}</span>
+                    </div>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="small bold ellipsis">{d.names.slice(0, 2).map(([n, c]) => `${n}${c > 1 ? ` (${c})` : ''}`).join(' · ')}</div>
+                      <div className="tiny muted">
+                        {d.count} {d.count === 1 ? 'filing' : 'filings'}
+                        {d.waiting > 0 ? ` · ${d.waiting} waiting on client docs` : ''}
+                        {d.notStarted > 0 ? ` · ${d.notStarted} not started` : ''}
+                      </div>
+                    </div>
+                    <Chip tone={d.days === 0 ? 'bad' : d.days <= 3 ? 'warn' : 'neutral'}>{d.days === 0 ? 'Today' : `In ${d.days}d`}</Chip>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Tile>
+        </div>
+
         <div className="s8"><Tile title="Drag tasks between people to rebalance" pad><AllocationBoard members={team} /></Tile></div>
         <div className="s4"><Tile title={`Ledger anomalies before sign-off · ${anomalies.length}`}><AnomalyList items={anomalies} onOpen={(a) => a.journalIds?.length ? setReview(a) : nav(`/accounting/${a.entityId}`)} /><p className="tiny faint mt-s">Rule-based checks on posted books — each needs human judgement.</p></Tile></div>
-        <div className="s12"><Tile title="Bottlenecks">{bottlenecks(db, today, user).map((x, i) => <div key={i} className="list-item click" onClick={() => nav(x.link)}><AlertTriangle size={15} style={{ color: `var(--${x.tone})` }} /><span className="small">{x.text}</span></div>)}</Tile></div>
+        <div className="s12"><Tile title="Bottlenecks">{bList.length ? bList.map((x, i) => <div key={i} className="list-item click" onClick={() => nav(x.link)}><AlertTriangle size={15} style={{ color: `var(--${x.tone})` }} /><span className="small">{x.text}</span></div>) : <Empty title="No bottlenecks right now" />}</Tile></div>
       </div>
       {review && <VoucherReview anomaly={review} onClose={() => setReview(null)} />}
     </>

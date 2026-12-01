@@ -376,7 +376,7 @@ export default function Work() {
       )}
       {view === 'board' && (
         <div className="col gap-l">
-          {(can(user, 'tasks.assign')) && <Tile title="Capacity — next 8 working days"><CapacityHeatmap userIds={teamOf(db, user).filter((u) => u.billRate > 0 && u.active !== false).map((u) => u.id)} /></Tile>}
+          {(can(user, 'tasks.assign')) && <Tile title="Team workload — next 5 working days"><CapacityHeatmap userIds={teamOf(db, user).filter((u) => u.billRate > 0 && u.active !== false).map((u) => u.id)} /></Tile>}
           {can(user, 'tasks.assign') && <Tile title="Allocation — drag tasks between people"><AllocationBoard members={teamOf(db, user).filter((u) => u.billRate > 0 && u.active !== false && u.role !== 'partner')} /></Tile>}
           <Tile title="Kanban status board"><KanbanBoard tasks={scoped.filter((t) => t.status !== 'archived')} /></Tile>
         </div>
