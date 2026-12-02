@@ -53,7 +53,7 @@ export default function StaffToday() {
   const loggedToday = db.timesheets.filter((t) => t.userId === user.id && t.date === today).reduce((s, t) => s + t.hours, 0)
   return (
     <>
-      <PageHeader eyebrow="MY DESK" title={`Hello ${firstName(user.name)} — here’s your day`} subtitle={`${queue.length} open task(s): ${b.overdue.length} overdue, ${b.dueToday.length} due today, ${b.waitingClient.length} waiting on clients.`} live />
+      <PageHeader title={`Hello ${firstName(user.name)} — here’s your day`} subtitle={`${queue.length} open task(s): ${b.overdue.length} overdue, ${b.dueToday.length} due today, ${b.waitingClient.length} waiting on clients.`} />
       <div className="grid g4 mb">
         <HeroKpi icon={ListTodo} label="Open Queue" value={queue.length} sub={`${reviews.length} waiting on review`} tag="Active" tone="indigo" onClick={() => nav('/work')} />
         <HeroKpi icon={AlertTriangle} label="Due Today & Overdue" value={b.overdue.length + b.dueToday.length} sub={`${b.overdue.length} overdue · ${b.dueToday.length} due today`} tag={b.overdue.length ? 'Urgent' : 'Today'} tone="red" onClick={() => nav('/work?bucket=overdue')} />

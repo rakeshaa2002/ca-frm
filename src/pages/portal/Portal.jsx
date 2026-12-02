@@ -303,12 +303,12 @@ export default function Portal() {
   }
 
   const NAV = [
-    { key: 'home', label: 'Dashboard', icon: LayoutDashboard, color: '#818cf8' },
-    { key: 'upload', label: 'Documents', icon: FolderOpen, color: '#fb923c', count: open.length, hot: open.length > 0 },
-    { key: 'approve', label: 'Approvals', icon: ShieldCheck, color: '#34d399', count: approveCount, hot: approveCount > 0 },
-    { key: 'filings', label: 'Filings & Work', icon: CalendarClock, color: '#c084fc', count: openWork.length },
-    { key: 'pay', label: 'Billing', icon: Receipt, color: '#4ade80', count: due.length, hot: due.length > 0 },
-    { key: 'messages', label: 'Messages & Queries', icon: MessagesSquare, color: '#60a5fa', count: pendingQueries + newMsgs, hot: pendingQueries + newMsgs > 0 },
+    { key: 'home', label: 'Dashboard', icon: LayoutDashboard },
+    { key: 'upload', label: 'Documents', icon: FolderOpen, count: open.length, hot: open.length > 0 },
+    { key: 'approve', label: 'Approvals', icon: ShieldCheck, count: approveCount, hot: approveCount > 0 },
+    { key: 'filings', label: 'Filings & Work', icon: CalendarClock, count: openWork.length },
+    { key: 'pay', label: 'Billing', icon: Receipt, count: due.length, hot: due.length > 0 },
+    { key: 'messages', label: 'Messages & Queries', icon: MessagesSquare, count: pendingQueries + newMsgs, hot: pendingQueries + newMsgs > 0 },
   ]
   const curNav = NAV.find((n) => n.key === tab) || NAV[0]
 
@@ -337,7 +337,7 @@ export default function Portal() {
         </div>
         <nav className="nav" aria-label="Client portal navigation">
           {NAV.map((n) => (
-            <button key={n.key} type="button" className={tab === n.key ? 'active' : ''} title={n.label} style={{ '--nav-color': n.color }} onClick={() => setTab(n.key)}>
+            <button key={n.key} type="button" className={tab === n.key ? 'active' : ''} title={n.label} onClick={() => setTab(n.key)}>
               <n.icon size={18} />
               <span>{n.label}</span>
               {n.count ? <span className={`count ${n.hot ? 'hot' : ''}`}>{n.count}</span> : null}
@@ -381,10 +381,8 @@ export default function Portal() {
             {tab === 'home' && (
               <>
                 <PageHeader
-                  eyebrow="CLIENT PORTAL"
                   title={`Good day, ${firstName(user.name)}`}
                   subtitle={`${entity.legalName} — documents, return approvals, filings and billing with ${db.firm.name}.`}
-                  live
                   actions={
                     <div className="row wrap">
                       {open.length > 0 && <Button variant="primary" icon={Upload} onClick={() => setTab('upload')}>Upload documents ({open.length})</Button>}
@@ -402,7 +400,7 @@ export default function Portal() {
 
                 <div className="bento">
                   <div className="s7">
-                    <Tile className="tile-t-indigo" title="Your filings & work in progress" action={<Button size="xs" variant="ghost" onClick={() => setTab('filings')}>View all ({tasks.length})</Button>}>
+                    <Tile title="Your filings & work in progress" action={<Button size="xs" variant="ghost" onClick={() => setTab('filings')}>View all ({tasks.length})</Button>}>
                       {!active.length && <Empty icon={CheckCircle2} title="No active deliverables yet" />}
                       {active.map((t) => (
                         <div key={t.id} className="list-item" style={{ padding: '8px 6px' }}>
@@ -422,7 +420,7 @@ export default function Portal() {
                   </div>
 
                   <div className="s5 col gap-l">
-                    <Tile className="tile-t-amber" title="Needs your attention">
+                    <Tile title="Needs your attention">
                       {!attention.length && <Empty icon={CheckCircle2} title="All caught up">No pending actions from your side right now.</Empty>}
                       {attention.map((a) => (
                         <div key={a.id} className="act-row click" onClick={a.go}>
@@ -436,7 +434,7 @@ export default function Portal() {
                       ))}
                     </Tile>
 
-                    <Tile className="tile-t-blue" title="Recent documents" action={<Button size="xs" variant="ghost" onClick={() => setTab('upload')}>Open documents</Button>}>
+                    <Tile title="Recent documents" action={<Button size="xs" variant="ghost" onClick={() => setTab('upload')}>Open documents</Button>}>
                       {!cleanFiles.length && <Empty icon={FileText} title="No files uploaded yet" />}
                       {cleanFiles.slice(0, 5).map((d) => (
                         <div key={d.id} className="row sb small" style={{ padding: '6px 0', borderBottom: '1px solid var(--line-soft)' }}>
@@ -446,7 +444,7 @@ export default function Portal() {
                       ))}
                     </Tile>
 
-                    <Tile className="tile-t-emerald" title="Your CA team">
+                    <Tile title="Your CA team">
                       <div className="row sb">
                         <div className="row">
                           <Avatar name={userName(db, entity.partnerId)} size={34} />

@@ -40,7 +40,7 @@ function ReviewerDesk() {
 
   return (
     <>
-      <PageHeader eyebrow="REVIEW DESK" title={`Review desk — ${firstName(user.name)}`} subtitle={`${approvals.length} item(s) need your sign-off. Approvals are maker-checker enforced and audited.`} live />
+      <PageHeader title={`Review desk — ${firstName(user.name)}`} subtitle={`${approvals.length} item(s) need your sign-off. Approvals are maker-checker enforced and audited.`} />
       <div className="grid g4 mb">
         {kpis.map(([I, l, v, sub, tag, tone, to]) => (
           <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(to)} />
@@ -87,7 +87,7 @@ function BillingHome() {
 
   return (
     <>
-      <PageHeader eyebrow="BILLING DESK" title="Billing desk" subtitle="Collections, invoices, extra work and receivables health." live actions={<Button variant="primary" onClick={() => nav('/billing?tab=invoices')}>Open billing</Button>} />
+      <PageHeader title="Billing desk" subtitle="Collections, invoices, extra work and receivables health." actions={<Button variant="primary" onClick={() => nav('/billing?tab=invoices')}>Open billing</Button>} />
       <div className="grid g4 mb">
         {kpis.map(([I, l, v, sub, tag, tone, to]) => (
           <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(to)} />
@@ -153,7 +153,7 @@ function HrHome() {
 
   return (
     <>
-      <PageHeader eyebrow="PEOPLE DESK" title="People desk" subtitle="Attendance, leave requests, staff workload and firm assets." live actions={<Button variant="primary" icon={Laptop} onClick={() => nav('/people/assets')}>Manage assets</Button>} />
+      <PageHeader title="People desk" subtitle="Attendance, leave requests, staff workload and firm assets." actions={<Button variant="primary" icon={Laptop} onClick={() => nav('/people/assets')}>Manage assets</Button>} />
       <div className="grid g4 mb">
         {kpis.map(([I, l, v, sub, tag, tone, to]) => (
           <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(to)} />

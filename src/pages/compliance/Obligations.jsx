@@ -21,11 +21,11 @@ export const STATUS_NAME = { filed: 'Filed', soon: 'Due soon', overdue: 'Overdue
 export function ComplianceBoxes({ n, status, yearLabel, onPick }) {
   return (
     <div className="cw-boxes five mb">
-      <CountBox icon={Files} label="Total obligations" value={n.total} tone="indigo" sub={yearLabel} on={status === 'all'} onClick={() => onPick('all')} />
+      <CountBox icon={Files} label="Total obligations" value={n.total} sub={yearLabel} on={status === 'all'} onClick={() => onPick('all')} />
       <CountBox icon={FileCheck2} label="Filed" value={n.filed} tone="ok" on={status === 'filed'} onClick={() => onPick('filed')} />
-      <CountBox icon={CalendarClock} label="Due soon" value={n.soon} tone="warn" sub={`next ${SOON_DAYS} days`} on={status === 'soon'} onClick={() => onPick('soon')} />
-      <CountBox icon={AlertTriangle} label="Overdue" value={n.overdue} tone="bad" on={status === 'overdue'} onClick={() => onPick('overdue')} />
-      <CountBox icon={Ban} label="Not applicable" value={n.na} tone="violet" sub="not in the total" on={status === 'na'} onClick={() => onPick('na')} />
+      <CountBox icon={CalendarClock} label="Due soon" value={n.soon} tone={n.soon ? 'warn' : undefined} sub={`next ${SOON_DAYS} days`} on={status === 'soon'} onClick={() => onPick('soon')} />
+      <CountBox icon={AlertTriangle} label="Overdue" value={n.overdue} tone={n.overdue ? 'bad' : undefined} on={status === 'overdue'} onClick={() => onPick('overdue')} />
+      <CountBox icon={Ban} label="Not applicable" value={n.na} sub="not in the total" on={status === 'na'} onClick={() => onPick('na')} />
     </div>
   )
 }

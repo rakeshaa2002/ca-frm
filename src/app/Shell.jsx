@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { LayoutDashboard, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Sparkles, MessageCircleQuestion } from 'lucide-react'
 import { useApi, useDb, useSession, useToast, useToday } from '../store/hooks.js'
@@ -17,23 +17,23 @@ import { CallsProvider } from './Calls.jsx'
 
 export function navFor(user) {
   if (!user) return []
-  if (user.role === 'support') return [{ to: '/', label: 'Support console', icon: LifeBuoy, color: '#38bdf8', end: true }]
+  if (user.role === 'support') return [{ to: '/', label: 'Support console', icon: LifeBuoy, end: true }]
   const staff = user.role !== 'client'
   return [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, color: '#818cf8', end: true, show: true, key: 'actions' },
-    { to: '/leads', label: 'Leads', icon: Megaphone, color: '#f472b6', show: can(user, 'leads.view'), key: 'leads' },
-    { to: '/clients', label: 'Clients', icon: Building2, color: '#38bdf8', show: can(user, 'clients.view') },
-    { to: '/work', label: 'Tasks Management', icon: ListTodo, color: '#fbbf24', show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
-    { to: '/people', label: 'HRMS', icon: UsersRound, color: '#34d399', show: staff },
-    { to: '/compliance', label: 'Compliance', icon: CalendarClock, color: '#c084fc', show: can(user, 'compliance.view'), key: 'compliance' },
-    { to: '/accounting', label: 'Accounting', icon: Calculator, color: '#2dd4bf', show: can(user, 'accounting.view') },
-    { to: '/documents', label: 'Documents', icon: FolderOpen, color: '#fb923c', show: can(user, 'documents.view'), key: 'docs' },
-    { to: '/billing', label: 'Billing', icon: Receipt, color: '#4ade80', show: can(user, 'billing.view') },
-    { to: '/comms', label: 'Communication', icon: MessagesSquare, color: '#60a5fa', show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
-    { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, color: '#facc15', show: can(user, 'comms.view') },
-    { to: '/knowledge', label: 'Knowledge', icon: Library, color: '#e879f9', show: can(user, 'knowledge.view') },
-    { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, color: '#fb7185', show: can(user, 'reports.view') },
-    { to: '/settings', label: 'Settings', icon: Settings, color: '#94a3b8', show: can(user, 'settings.users') || can(user, 'audit.view') },
+    { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, show: true, key: 'actions' },
+    { to: '/leads', label: 'Leads', icon: Megaphone, show: can(user, 'leads.view'), key: 'leads' },
+    { to: '/clients', label: 'Clients', icon: Building2, show: can(user, 'clients.view') },
+    { to: '/work', label: 'Tasks Management', icon: ListTodo, show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
+    { to: '/people', label: 'HRMS', icon: UsersRound, show: staff },
+    { to: '/compliance', label: 'Compliance', icon: CalendarClock, show: can(user, 'compliance.view'), key: 'compliance' },
+    { to: '/accounting', label: 'Accounting', icon: Calculator, show: can(user, 'accounting.view') },
+    { to: '/documents', label: 'Documents', icon: FolderOpen, show: can(user, 'documents.view'), key: 'docs' },
+    { to: '/billing', label: 'Billing', icon: Receipt, show: can(user, 'billing.view') },
+    { to: '/comms', label: 'Communication', icon: MessagesSquare, show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
+    { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, show: can(user, 'comms.view') },
+    { to: '/knowledge', label: 'Knowledge', icon: Library, show: can(user, 'knowledge.view') },
+    { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, show: can(user, 'reports.view') },
+    { to: '/settings', label: 'Settings', icon: Settings, show: can(user, 'settings.users') || can(user, 'audit.view') },
   ].filter((n) => n.show)
 }
 
@@ -100,9 +100,10 @@ export default function Shell() {
   const [menu, setMenu] = useState(null)
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light')
   const seen = useRef(null)
+  const mainRef = useRef(null)
 
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('caos.theme', theme) } catch { /* ignore */ } }, [theme])
-  useEffect(() => { setMobileOpen(false) }, [loc.pathname])
+  useEffect(() => { setMobileOpen(false); mainRef.current?.scrollTo(0, 0) }, [loc.pathname])
   useEffect(() => {
     const h = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmd({ voice: false }) }
@@ -149,7 +150,7 @@ export default function Shell() {
         </div>
         <nav className="nav" aria-label="Main">
           {items.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} title={n.label} style={{ '--nav-color': n.color }}>
+            <NavLink key={n.to} to={n.to} end={n.end} title={n.label}>
               <n.icon size={18} /><span>{n.label}</span>{counts[n.key] ? <span className={`count ${n.key === 'compliance' || n.key === 'work' ? 'hot' : ''}`}>{counts[n.key]}</span> : null}
             </NavLink>
           ))}
@@ -172,11 +173,11 @@ export default function Shell() {
             </nav>
           )}
           <button className="search-pill" onClick={() => setCmd({ voice: false })}>
-            <Search size={16} /><span className="grow ellipsis">Search clients, tasks, vouchers — or ask AI…</span><Kbd>Ctrl K</Kbd>
+            <Search size={16} /><span className="grow ellipsis">Search clients, tasks, vouchers — or ask…</span><Kbd>Ctrl K</Kbd>
           </button>
           <IconButton icon={Mic} label="Voice command" onClick={() => setCmd({ voice: true })} />
           <div className="grow" />
-          <button className="btn sm ai-btn" onClick={() => setAssistant((a) => !a)} title="AI Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Ask AI</span></button>
+          <button className={`btn sm ${assistant ? 'primary' : ''}`} onClick={() => setAssistant((a) => !a)} title="Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Assistant</span></button>
           <CheckInButton />
           <IconButton icon={theme === 'dark' ? Sun : Moon} label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
           <div style={{ position: 'relative' }}>
@@ -189,7 +190,13 @@ export default function Shell() {
           </div>
           <IconButton icon={LogOut} label="Sign out" onClick={() => { signOut(); nav('/login') }} />
         </header>
-        <main className="content" id="main"><ErrorBoundary key={inBooks ? loc.pathname.split('/').slice(0, 3).join('/') : loc.pathname}><div className="page-enter"><Outlet /></div></ErrorBoundary></main>
+        <main className="content" id="main" ref={mainRef}>
+          <ErrorBoundary key={inBooks ? loc.pathname.split('/').slice(0, 3).join('/') : loc.pathname}>
+            <Suspense fallback={<div className="empty">Loading…</div>}>
+              <div className="page-enter"><Outlet /></div>
+            </Suspense>
+          </ErrorBoundary>
+        </main>
       </div>
       {cmd && <CommandBar voice={cmd.voice} onClose={() => setCmd(null)} setTheme={setTheme} />}
       <Assistant open={assistant} onOpen={() => setAssistant(true)} onClose={() => setAssistant(false)} />

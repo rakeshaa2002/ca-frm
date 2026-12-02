@@ -133,7 +133,7 @@ export default function CheckInButton() {
   }
   return (
     <div className="ci-wrap" ref={ref}>
-      <button type="button" className={`btn sm ci-btn ${!leave && !rec?.in ? 'primary' : ''}`} title={title} aria-label={`${title}. ${label}`} aria-expanded={open} disabled={!!leave} onClick={() => { setOpen((o) => !o); setRemote(false) }}>
+      <button type="button" className={`btn sm ci-btn ${working ? 'is-live' : ''}`} title={title} aria-label={`${title}. ${label}`} aria-expanded={open} disabled={!!leave} onClick={() => { setOpen((o) => !o); setRemote(false) }}>
         {working ? <i className="ci-live" /> : leave ? <Icon size={14} /> : null}<span className="ci-label">{label}</span>
       </button>
       {open && (

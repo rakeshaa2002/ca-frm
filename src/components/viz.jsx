@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { GripVertical, Maximize2, Minimize2 } from 'lucide-react'
 
 const TONE = { ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)', risk: 'var(--risk)', info: 'var(--info)', violet: 'var(--violet)', neutral: 'var(--neutral)', accent: 'var(--accent)' }
-const PALETTE = ['#4f46e5', '#06b6d4', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899']
 export function Ring({ value = 0, size = 44, stroke = 5, tone = 'accent', pulse, label, children, title }) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r
   const v = Math.max(0, Math.min(1, value))
@@ -57,19 +56,16 @@ export const StackBar = ({ parts }) => {
   const tot = parts.reduce((s, p) => s + Math.max(0, p.value), 0) || 1
   return <div className="stack">{parts.map((p, i) => <div key={i} title={`${p.label}: ${p.text || p.value}`} style={{ width: `${(Math.max(0, p.value) / tot) * 100}%`, background: TONE[p.tone] || p.tone }} />)}</div>
 }
-export function Columns({ data, height = 120, tone = 'accent', format = (v) => v, highlightLast = true, colorful = false }) {
+export function Columns({ data, height = 120, tone = 'accent', format = (v) => v, highlightLast = true }) {
   const max = Math.max(...data.map((d) => d.value), 1)
   return (
     <div className="row" style={{ alignItems: 'flex-end', gap: 6, height }}>
-      {data.map((d, i) => {
-        const bg = d.tone ? (TONE[d.tone] || d.tone) : colorful ? PALETTE[i % PALETTE.length] : (TONE[tone] || tone)
-        return (
-          <div key={d.label} className="col gap-s grow" style={{ alignItems: 'center', gap: 4 }} title={`${d.label}: ${format(d.value)}`}>
-            <div style={{ width: '100%', maxWidth: 34, height: Math.max(3, (d.value / max) * (height - 22)), borderRadius: '7px 7px 3px 3px', background: bg, opacity: colorful ? (d.value ? 0.94 : 0.35) : (highlightLast && i !== data.length - 1 ? 0.55 : 1), transition: 'height 0.48s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease' }} />
-            <span className="tiny faint">{d.label}</span>
-          </div>
-        )
-      })}
+      {data.map((d, i) => (
+        <div key={d.label} className="col gap-s grow" style={{ alignItems: 'center', gap: 4 }} title={`${d.label}: ${format(d.value)}`}>
+          <div style={{ width: '100%', maxWidth: 34, height: Math.max(3, (d.value / max) * (height - 22)), borderRadius: '6px 6px 2px 2px', background: TONE[d.tone || tone] || tone, opacity: highlightLast && i !== data.length - 1 ? 0.55 : 1, transition: 'height 0.48s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease' }} />
+          <span className="tiny faint">{d.label}</span>
+        </div>
+      ))}
     </div>
   )
 }
@@ -77,10 +73,10 @@ export function Funnel({ steps }) {
   const max = Math.max(...steps.map((s) => s.value), 1)
   return (
     <div className="col gap-s">
-      {steps.map((s, i) => (
+      {steps.map((s) => (
         <div key={s.label} className="row" title={`${s.label}: ${s.value}`}>
           <span className="small muted" style={{ width: 92 }}>{s.label}</span>
-          <div className="grow"><div style={{ width: `${Math.max(6, (s.value / max) * 100)}%`, height: 18, borderRadius: 7, background: s.color || PALETTE[i % PALETTE.length], opacity: 0.92, transition: 'width 0.5s cubic-bezier(0.22, 1, 0.36, 1)' }} /></div>
+          <div className="grow"><div style={{ width: `${Math.max(6, (s.value / max) * 100)}%`, height: 18, borderRadius: 6, background: 'var(--accent)', opacity: 0.28 + 0.72 * (s.value / max), transition: 'width 0.5s cubic-bezier(0.22, 1, 0.36, 1)' }} /></div>
           <span className="num bold" style={{ width: 28, textAlign: 'right' }}>{s.value}</span>
         </div>
       ))}

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 
 // Overlays render into <body> so tiles with their own stacking context (bento, glass blur) can't paint over them.
 const toBody = (node) => (typeof document !== 'undefined' ? createPortal(node, document.body) : node)
-import { X, Check, AlertTriangle, Sparkles, Columns3 } from 'lucide-react'
+import { X, Check, AlertTriangle, Columns3 } from 'lucide-react'
 import { initials } from '../lib/format.js'
 import { dueLabel, diffDays } from '../lib/dates.js'
 
@@ -34,7 +34,7 @@ export const PageHeader = ({ eyebrow, title, subtitle, actions, live, badge, chi
     {(actions || badge || live) && (
       <div className="row wrap gap-s">
         {badge}
-        {live && <span className="live-pill"><Sparkles size={12} />{typeof live === 'string' ? live : 'LIVE'}</span>}
+        {live && <span className="live-pill"><span className="live-dot" />{typeof live === 'string' ? live : 'LIVE'}</span>}
         {actions}
       </div>
     )}

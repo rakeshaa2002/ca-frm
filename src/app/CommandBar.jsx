@@ -151,7 +151,7 @@ export default function CommandBar({ onClose, voice, setTheme }) {
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="cmdk" role="dialog" aria-label="Command bar">
         <div className="cmdk-in">
-          <Search size={18} style={{ color: '#4f46e5' }} />
+          <Search size={18} className="faint" />
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} placeholder="Search clients, tasks, vouchers — or ask in plain English" aria-label="Command" />
           <button className={`icon-btn ${listening ? 'mic-live' : ''}`} onClick={startVoice} aria-label="Speak a command" title="Speak (en-IN)"><Mic size={17} /></button>
           <Kbd>Esc</Kbd>
@@ -159,7 +159,7 @@ export default function CommandBar({ onClose, voice, setTheme }) {
         {parsed.chips?.length > 0 && <div className="row wrap" style={{ padding: '8px 16px 0', gap: 6 }}><span className="tiny faint">Understood:</span>{parsed.chips.map((c, i) => <Chip key={i} tone="accent">{c.k}: {c.v}</Chip>)}</div>}
         {(heard || listening) && <div className="tiny muted" style={{ padding: '6px 16px 0' }}>{listening ? 'Listening… speak now' : heard}</div>}
         <div className="cmdk-res">
-          {!q && <><div className="cmdk-group">Try</div>{SUGGEST.map((s) => <div key={s} className="cmdk-item" onClick={() => setQ(s)}><Sparkles size={15} style={{ color: '#6366f1' }} /><span className="small">{s}</span></div>)}</>}
+          {!q && <><div className="cmdk-group">Try</div>{SUGGEST.map((s) => <div key={s} className="cmdk-item" onClick={() => setQ(s)}><Sparkles size={15} className="faint" /><span className="small">{s}</span></div>)}</>}
           {results.map((r, i) => {
             const head = r.group !== groupShown ? <div className="cmdk-group" key={`g${i}`}>{r.group}</div> : null
             groupShown = r.group

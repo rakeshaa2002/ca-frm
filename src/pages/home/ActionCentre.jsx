@@ -82,7 +82,7 @@ export function AdminHome() {
   ]
   return (
     <>
-      <PageHeader eyebrow="ADMIN DESK" title={`Good day, ${firstName(user.name)}`} subtitle="Office, client service and records at a glance." live />
+      <PageHeader title={`Good day, ${firstName(user.name)}`} subtitle="Office, client service and records at a glance." />
       <div className="grid g4 mb">{tiles.map(([I, l, v, sub, tag, tone, link]) => <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(link)} />)}</div>
       <div className="grid g2">
         <Tile title="Agreement actions" pad={false}>{!renew.length ? <Empty title="Nothing to do now" /> : renew.slice(0, 8).map((x) => <div key={x.id} className="list-item click" onClick={() => nav(`/clients/${x.entityId}?tab=agreements`)}><span className="grow small"><b>{x.title}</b><div className="tiny faint">{db.entities.find((e) => e.id === x.entityId)?.tradeName} · {x.detail}</div></span>{x.late && <Chip tone="warn">late</Chip>}</div>)}</Tile>

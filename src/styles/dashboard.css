@@ -1,6 +1,6 @@
 /* Partner dashboard: header clock and year picker, task table, capacity bars, billed vs collected chart */
-:root { --c-billed: #4f46e5; --c-collected: #10b981; }
-:root[data-theme='dark'] { --c-billed: #818cf8; --c-collected: #34d399; }
+:root { --c-billed: #4f46e5; --c-collected: #0d9488; }
+:root[data-theme='dark'] { --c-billed: #818cf8; --c-collected: #2dd4bf; }
 
 .dash-when { gap: 16px; margin-top: 6px; color: var(--text-2); font-size: 13.5px; }
 .dash-fy .select { width: auto; padding-top: 5px; padding-bottom: 5px; }
@@ -15,8 +15,8 @@
 .cap-pct { width: 46px; text-align: right; }
 
 .sw { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.sw-billed { background: linear-gradient(180deg, #6366f1 0%, #4338ca 100%); }
-.sw-collected { background: linear-gradient(180deg, #34d399 0%, #059669 100%); }
+.sw-billed { background: var(--c-billed); }
+.sw-collected { background: var(--c-collected); }
 .pair-chart { display: flex; align-items: flex-end; gap: 6px; height: 116px; }
 .pc-group { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .pc-bars { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 92px; width: 100%; }
@@ -31,24 +31,8 @@
 /* Tasks Management and Compliance: count boxes, table with a side column */
 .cw-boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .cw-boxes.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.kpi.cw-box { background: var(--surface-solid); border: 1px solid var(--line); border-top: 3px solid var(--cb-bar, #6366f1); padding: 14px 16px; cursor: pointer; align-items: stretch; gap: 6px; }
-.kpi.cw-box .cb-ic { width: 28px; height: 28px; border-radius: 8px; display: inline-grid; place-items: center; background: var(--cb-bg, #eef2ff); color: var(--cb-fg, #4f46e5); flex: none; }
-.kpi.cw-box.cb-ok { --cb-bar: #10b981; --cb-bg: #dcfce7; --cb-fg: #15803d; }
-.kpi.cw-box.cb-warn { --cb-bar: #f59e0b; --cb-bg: #fef3c7; --cb-fg: #d97706; }
-.kpi.cw-box.cb-bad { --cb-bar: #ef4444; --cb-bg: #fee2e2; --cb-fg: #dc2626; }
-.kpi.cw-box.cb-info { --cb-bar: #3b82f6; --cb-bg: #dbeafe; --cb-fg: #2563eb; }
-.kpi.cw-box.cb-violet { --cb-bar: #8b5cf6; --cb-bg: #ede9fe; --cb-fg: #7c3aed; }
-.kpi.cw-box.cb-indigo, .kpi.cw-box.cb-accent { --cb-bar: #4f46e5; --cb-bg: #eef2ff; --cb-fg: #4f46e5; }
-.kpi.cw-box.cb-neutral { --cb-bar: #64748b; --cb-bg: #f1f5f9; --cb-fg: #475569; }
-:root[data-theme='dark'] .kpi.cw-box { background: var(--surface-solid); }
-:root[data-theme='dark'] .kpi.cw-box.cb-ok { --cb-bg: rgba(16, 185, 129, 0.16); --cb-fg: #4ade80; }
-:root[data-theme='dark'] .kpi.cw-box.cb-warn { --cb-bg: rgba(245, 158, 11, 0.16); --cb-fg: #fbbf24; }
-:root[data-theme='dark'] .kpi.cw-box.cb-bad { --cb-bg: rgba(239, 68, 68, 0.18); --cb-fg: #f87171; }
-:root[data-theme='dark'] .kpi.cw-box.cb-info { --cb-bg: rgba(59, 130, 246, 0.16); --cb-fg: #60a5fa; }
-:root[data-theme='dark'] .kpi.cw-box.cb-violet { --cb-bg: rgba(139, 92, 246, 0.16); --cb-fg: #c4b5fd; }
-:root[data-theme='dark'] .kpi.cw-box.cb-indigo, :root[data-theme='dark'] .kpi.cw-box.cb-accent { --cb-bg: rgba(99, 102, 241, 0.18); --cb-fg: #a5b4fc; }
-:root[data-theme='dark'] .kpi.cw-box.cb-neutral { --cb-bg: rgba(148, 163, 184, 0.14); --cb-fg: #94a3b8; }
-.kpi.cw-box.on { border-color: var(--cb-bar, var(--accent)); box-shadow: 0 0 0 1px var(--cb-bar, var(--accent)), 0 8px 20px -6px color-mix(in oklab, var(--cb-bar, var(--accent)) 28%, transparent); background: color-mix(in oklab, var(--cb-bg, var(--accent-soft)) 42%, var(--surface-solid)); }
+.kpi.cw-box { background: var(--surface-solid); border: 1px solid var(--line); padding: 14px 16px; cursor: pointer; align-items: stretch; }
+.kpi.cw-box.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .kpi.cw-box .v { font-size: 26px; }
 .cw-split { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
 .work-table th:first-child, .work-table td:first-child { min-width: 160px; }
