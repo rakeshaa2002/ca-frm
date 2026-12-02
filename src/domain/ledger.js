@@ -4,6 +4,8 @@
 import { fail } from './errors.js'
 import { fyOf, nextFy, addDays, diffDays, fyMonths, monthKey, monthEnd } from '../lib/dates.js'
 import { uid } from '../lib/rng.js'
+import { stockValueAt, notBilledValue } from './stock.js'
+export { stockSummary, stockValueAt, stockOnHand } from './stock.js'
 
 export const GROUPS = {
   capital: { label: 'Capital account', nature: 'equity', bs: 'owners' },
@@ -38,8 +40,14 @@ export const VTYPES = {
   journal: { label: 'Journal', series: 'JV', key: 'F7' },
   sales: { label: 'Sales', series: 'SAL', key: 'F8' },
   purchase: { label: 'Purchase', series: 'PUR', key: 'F9' },
-  credit_note: { label: 'Credit note', series: 'CRN', key: 'Ctrl+F8' },
-  debit_note: { label: 'Debit note', series: 'DBN', key: 'Ctrl+F9' },
+  credit_note: { label: 'Sales credit note', series: 'CRN', key: 'Ctrl+F8' },
+  debit_note: { label: 'Purchase debit note', series: 'DBN', key: 'Ctrl+F9' },
+  sales_debit_note: { label: 'Sales debit note', series: 'SDN', key: '' },
+  purchase_credit_note: { label: 'Purchase credit note', series: 'PCN', key: '' },
+  expense: { label: 'Expense', series: 'EXP', key: '' },
+  gst_adjustment: { label: 'GST adjustment', series: 'GSTA', key: '' },
+  itc_reversal: { label: 'ITC reversal', series: 'ITCR', key: '' },
+  cheque_return: { label: 'Cheque return', series: 'CHR', key: '' },
   opening: { label: 'Opening balance', series: 'OPN', key: '' },
   reversal: { label: 'Reversal', series: 'REV', key: '' },
 }
@@ -69,6 +77,28 @@ export function accountMap(books) {
   return map
 }
 export const findTagged = (books, entityId, tag) => books.accounts.find((a) => a.entityId === entityId && a.tags?.includes(tag))
+// Ledgers the ERP vouchers post to. They are part of every chart of accounts; ensureLedgers adds any that are missing.
+export const SYSTEM_LEDGERS = {
+  grni: ['Goods received, not billed', 'current_liabilities'],
+  round_off: ['Round off', 'indirect_expenses'],
+  itc_hold: ['ITC reversed, can be reclaimed', 'loans_advances'],
+  itc_lost: ['ITC reversed, cannot be reclaimed', 'indirect_expenses'],
+  gst_late: ['GST interest, late fee and penalty', 'indirect_expenses'],
+  gst_tcs: ['GST TCS deducted by marketplaces', 'loans_advances'],
+  stock_issue: ['Materials issued from stock (contra)', 'purchases'],
+  discount: ['Discount allowed or received', 'indirect_expenses'],
+  bad_debts: ['Bad debts written off', 'indirect_expenses'],
+  commission: ['Commission and brokerage', 'indirect_expenses'],
+  cheque_charges: ['Cheque return charges recovered', 'indirect_incomes'],
+  upi_card: ['UPI and card collections due', 'loans_advances'],
+}
+export function ensureLedgers(books, entityId, tags = Object.keys(SYSTEM_LEDGERS)) {
+  for (const tag of tags) {
+    if (findTagged(books, entityId, tag)) continue
+    const [name, group] = SYSTEM_LEDGERS[tag]
+    books.accounts.push({ id: `${entityId}:sys_${tag}`, entityId, code: `sys_${tag}`, name, group, tags: [tag] })
+  }
+}
 export const journalsOf = (books, entityId) => books.journals.filter((j) => j.entityId === entityId)
 
 export function fyFor(books, entityId, date) {
@@ -212,7 +242,7 @@ export function reverseJournal(books, id, { by, now = Date.now(), date, reason =
   const r = createJournal(books, {
     entityId: j.entityId, type: 'reversal', date: date || j.date, narration: `Reversal of ${j.number}: ${reason}`, ref: j.number,
     partyId: j.partyId, lines: j.lines.map((l) => ({ accountId: l.accountId, dr: l.cr, cr: l.dr, memo: l.memo })),
-    meta: j.meta?.gst ? { reversalOfType: j.type, gst: negateGst(j.meta.gst), items: (j.meta.items || []).map((it) => ({ ...it, qty: -it.qty, amount: -it.amount })) } : { reversalOfType: j.type }, source: 'reversal',
+    meta: { reversalOfType: j.type, ...(j.meta?.gst ? { gst: negateGst(j.meta.gst), items: (j.meta.items || []).map((it) => ({ ...it, qty: -it.qty, amount: -it.amount })) } : {}), ...(j.meta?.itcRev ? { itcRev: j.meta.itcRev } : {}), ...(j.meta?.placeId ? { placeId: j.meta.placeId } : {}) }, source: 'reversal',
   }, { by, now })
   r.reversalOf = j.id
   postJournal(books, r.id, { by, now, direct: true })
@@ -256,11 +286,13 @@ export function closeYear(books, entityId, fyId, { by, now = Date.now() }) {
   if (books.journals.some((j) => j.entityId === entityId && j.type === 'opening' && j.date === nfy.start && j.source === 'close')) fail('CONFLICT', 'Opening balances already carried forward')
   const bal = balances(books, entityId, { to: fy.end })
   const pl = profitAndLoss(books, entityId, { from: fy.start, to: fy.end })
+  if (pl.notBilled) ensureLedgers(books, entityId, ['grni'])
   const closing = new Map()
   for (const a of accountsOf(books, entityId)) {
     if (!isBS(a)) continue
     let c = bal.get(a.id)?.closing || 0
     if (st.inventory && a.tags?.includes('stock')) c = pl.closingStock
+    if (st.inventory && a.tags?.includes('grni')) c = -pl.notBilled
     if (c) closing.set(a.id, c)
   }
   const profitAcc = findTagged(books, entityId, 'profit_transfer') || fail('VALIDATION', 'Tag a capital/reserves ledger as the profit transfer account')
@@ -346,19 +378,23 @@ export function profitAndLoss(books, entityId, { from, to }) {
     const s = sec[plSectionOf(acc)] || sec.other
     s.amount += amount; s.accounts.push({ acc, amount })
   }
-  let openingStock = 0, closingStock = 0
+  let openingStock = 0, closingStock = 0, notBilled = 0
   if (st?.inventory) {
     openingStock = stockValueAt(books, entityId, addDays(start, -1))
     closingStock = stockValueAt(books, entityId, to)
     sec.inventory_change.amount += openingStock - closingStock
     sec.inventory_change.accounts.push({ acc: { id: 'stock-change', name: 'Opening stock − closing stock (from inventory valuation)' }, amount: openingStock - closingStock })
+    // goods already in stock whose bills are still to come are a purchase of this period
+    notBilled = notBilledValue(books, entityId, to)
+    const change = notBilled - notBilledValue(books, entityId, addDays(start, -1))
+    if (change) { sec.purchases.amount += change; sec.purchases.accounts.push({ acc: { id: 'not-billed', name: 'Goods received, not billed (change)' }, amount: change }) }
   }
   for (const s of Object.values(sec)) s.accounts.sort((a, b) => b.amount - a.amount)
   const revenue = sec.revenue.amount, otherIncome = sec.other_income.amount
   const totalIncome = revenue + otherIncome
   const totalExpenses = PL_SECTIONS.filter(([, , k]) => k === 'expense').reduce((s, [key]) => s + sec[key].amount, 0)
   const grossProfit = revenue - sec.purchases.amount - sec.inventory_change.amount - sec.direct.amount
-  return { from: start, to, sections: PL_SECTIONS.map(([k]) => sec[k]), revenue, otherIncome, totalIncome, totalExpenses, grossProfit, profit: totalIncome - totalExpenses, openingStock, closingStock }
+  return { from: start, to, sections: PL_SECTIONS.map(([k]) => sec[k]), revenue, otherIncome, totalIncome, totalExpenses, grossProfit, profit: totalIncome - totalExpenses, openingStock, closingStock, notBilled }
 }
 
 const BS_LIAB = [['owners', "Owners' funds"], ['noncurrent_liab', 'Non-current liabilities'], ['current_liab', 'Current liabilities']]
@@ -373,7 +409,7 @@ export function balanceSheet(books, entityId, { to }) {
   const L = mk(BS_LIAB), A = mk(BS_ASSET)
   for (const [id, r] of bal) {
     const acc = accs.get(id)
-    if (!isBS(acc)) continue
+    if (!isBS(acc) || (st?.inventory && acc.tags?.includes('grni'))) continue
     let c = r.closing
     if (st?.inventory && acc.tags?.includes('stock')) c = pl.closingStock
     if (!c) continue
@@ -384,6 +420,11 @@ export function balanceSheet(books, entityId, { to }) {
     sec.amount += amount
     const g = (sec.groups[acc.group] ||= { group: acc.group, label: GROUPS[acc.group].label, amount: 0, accounts: [] })
     g.amount += amount; g.accounts.push({ acc, amount })
+  }
+  if (pl.notBilled) {
+    const [sec, label] = pl.notBilled > 0 ? [L.current_liab, 'Goods received, not billed'] : [A.current_assets, 'Goods in transit (billed, not received)']
+    sec.amount += Math.abs(pl.notBilled)
+    sec.groups.__grni = { group: '__grni', label, amount: Math.abs(pl.notBilled), accounts: [] }
   }
   L.owners.amount += pl.profit
   L.owners.groups.__profit = { group: '__profit', label: `Profit & loss — ${fy.label} to date`, amount: pl.profit, accounts: [] }
@@ -456,57 +497,124 @@ export function cashFlow(books, entityId, { from, to }) {
   return { ...out, net, opening, closing, reconciles: opening + net === closing }
 }
 
-// FIFO ageing of receivables/payables within the current FY (opening balance treated as one bill).
-export function aging(books, entityId, { asOf, kind = 'receivable' }) {
+// Bill-wise balances of every party for the financial year containing `asOf`. Money is matched in this order:
+//   1. a reversal or a bounced cheque cancels the entry it belongs to
+//   2. bills chosen on the receipt, payment or note   3. bills chosen later (books.allocs)
+//   4. the rest goes to the oldest bill first, unless it was kept as an advance (meta.onAccount)
+// After a year-end close the opening balance is split back into the bills that were open, so ages stay right.
+// Each match records how it was made: 'cancel' (1), 'chosen' (2 and 3) or 'auto' (4). Money matched automatically can
+// still be linked to other bills.
+// net = outstanding − advance always equals the party's ledger balance.
+export function openItems(books, entityId, { asOf, kind = 'receivable', partyId = null }) {
   const fy = fyFor(books, entityId, asOf) || fyOf(asOf)
-  const group = kind === 'receivable' ? 'sundry_debtors' : 'sundry_creditors'
-  const parties = accountsOf(books, entityId).filter((a) => a.group === group)
+  const receivable = kind === 'receivable'
+  const parties = accountsOf(books, entityId).filter((a) => a.group === (receivable ? 'sundry_debtors' : 'sundry_creditors') && (!partyId || a.id === partyId))
+  const per = new Map(parties.map((p) => [p.id, []]))
+  let last = null // open items at the end of the closed year
+  for (const j of books.journals) {
+    if (j.entityId !== entityId || j.status !== 'posted' || j.date < fy.start || j.date > asOf) continue
+    for (const l of j.lines) {
+      const list = per.get(l.accountId); if (!list) continue
+      const amt = receivable ? (l.dr || 0) - (l.cr || 0) : (l.cr || 0) - (l.dr || 0)
+      if (list.at(-1)?.j === j) list.at(-1).amt += amt; else list.push({ j, amt })
+    }
+  }
+  const broughtForward = (party, e) => {
+    if (e.j.type !== 'opening' || e.j.source !== 'close') return [e]
+    const prev = settingsOf(books, entityId)?.fys.find((f) => f.end === addDays(fy.start, -1))
+    if (!prev) return [e]
+    last ||= new Map(openItems(books, entityId, { asOf: prev.end, kind, partyId }).map((r) => [r.party.id, r]))
+    const was = last.get(party.id)
+    if (!was || was.net !== e.amt) return [e]
+    return [...was.bills.filter((b) => b.open).map((b) => ({ j: b.j, amt: b.open, carried: true })), ...was.credits.filter((c) => c.open).map((c) => ({ j: c.j, amt: -c.open, carried: true }))]
+  }
+  return parties.map((party) => {
+    const list = per.get(party.id).flatMap((e) => broughtForward(party, e)).filter((e) => e.amt)
+      .sort((a, b) => a.j.date.localeCompare(b.j.date) || (a.j.postedAt || 0) - (b.j.postedAt || 0))
+    const bills = list.filter((e) => e.amt > 0).map((e) => ({ ...e, open: e.amt, by: [] }))
+    const credits = list.filter((e) => e.amt < 0).map((e) => ({ ...e, amt: -e.amt, open: -e.amt, hold: !!e.j.meta?.onAccount, to: [] }))
+    const apply = (c, b, how, max = Infinity) => {
+      if (!c || !b) return
+      const amt = Math.min(c.open, b.open, max)
+      if (amt > 0) { c.open -= amt; b.open -= amt; b.by.push({ j: c.j, amt, how }); c.to.push({ j: b.j, amt, how }) }
+    }
+    const bill = (id) => bills.find((b) => b.j.id === id), credit = (id) => credits.find((c) => c.j.id === id)
+    for (const e of list) { const id = !e.carried && (e.j.reversalOf || e.j.meta?.returnOf); if (id) { if (e.amt > 0) apply(credit(id), bill(e.j.id), 'cancel'); else apply(credit(e.j.id), bill(id), 'cancel') } }
+    for (const c of credits) if (!c.carried) { for (const a of c.j.meta?.alloc || []) apply(c, bill(a.id), 'chosen', a.amt); if (c.j.meta?.against) apply(c, bill(c.j.meta.against), 'chosen') }
+    for (const a of books.allocs || []) if (a.entityId === entityId && a.date >= fy.start && a.date <= asOf) apply(credit(a.creditId), bill(a.billId), 'chosen', a.amt)
+    for (const b of bills) { if (b.open) for (const c of credits) { if (!c.hold) apply(c, b, 'auto'); if (!b.open) break } }
+    const outstanding = bills.reduce((t, b) => t + b.open, 0), advance = credits.reduce((t, c) => t + c.open, 0)
+    return { party, bills, credits, outstanding, advance, net: outstanding - advance }
+  })
+}
+
+// Ageing of open bills by bill date (an unsplit opening balance counts as one bill).
+export function aging(books, entityId, { asOf, kind = 'receivable' }) {
   const buckets = ['0–30', '31–60', '61–90', '91–180', '180+']
   const bucketOf = (age) => (age <= 30 ? 0 : age <= 60 ? 1 : age <= 90 ? 2 : age <= 180 ? 3 : 4)
   const rows = []; const totals = [0, 0, 0, 0, 0]
-  for (const p of parties) {
-    const items = []
-    for (const j of books.journals) {
-      if (j.entityId !== entityId || j.status !== 'posted' || j.date < fy.start || j.date > asOf) continue
-      for (const l of j.lines) if (l.accountId === p.id) items.push({ date: j.date, amt: kind === 'receivable' ? (l.dr || 0) - (l.cr || 0) : (l.cr || 0) - (l.dr || 0), ref: j.number })
-    }
-    items.sort((a, b) => a.date.localeCompare(b.date))
-    const bills = items.filter((i) => i.amt > 0).map((i) => ({ ...i, open: i.amt }))
-    let credit = items.filter((i) => i.amt < 0).reduce((s, i) => s - i.amt, 0)
-    for (const b of bills) { const use = Math.min(b.open, credit); b.open -= use; credit -= use }
-    const open = bills.filter((b) => b.open > 0)
-    const total = open.reduce((s, b) => s + b.open, 0) - credit
-    if (!total && !open.length) continue
+  for (const p of openItems(books, entityId, { asOf, kind })) {
+    const open = p.bills.filter((b) => b.open)
+    if (!p.net && !open.length) continue
     const bk = [0, 0, 0, 0, 0]
-    for (const b of open) { const i = bucketOf(diffDays(asOf, b.date)); bk[i] += b.open; totals[i] += b.open }
-    rows.push({ acc: p, total, advance: credit, buckets: bk, bills: open.map((b) => ({ ...b, age: diffDays(asOf, b.date) })) })
+    for (const b of open) { const i = bucketOf(diffDays(asOf, b.j.date)); bk[i] += b.open; totals[i] += b.open }
+    rows.push({ acc: p.party, total: p.net, advance: p.advance, buckets: bk, bills: open.map((b) => ({ date: b.j.date, amt: b.amt, ref: b.j.number, open: b.open, age: diffDays(asOf, b.j.date) })) })
   }
   rows.sort((a, b) => b.total - a.total)
-  return { buckets, rows, totals, total: rows.reduce((s, r) => s + r.total, 0) }
+  return { buckets, rows, totals, total: rows.reduce((t, r) => t + r.total, 0) }
 }
 
+export const REGISTER_TYPES = { sales: ['sales', 'sales_debit_note', 'credit_note'], purchase: ['purchase', 'purchase_credit_note', 'expense', 'debit_note'] }
 export function registers(books, entityId, { from, to, kind = 'sales' }) {
-  const kinds = kind === 'sales' ? ['sales', 'credit_note'] : ['purchase', 'debit_note']
+  const kinds = REGISTER_TYPES[kind === 'sales' ? 'sales' : 'purchase']
   const accs = accountMap(books)
-  return books.journals.filter((j) => j.entityId === entityId && j.status === 'posted' && j.meta?.gst && (kinds.includes(j.type) || kinds.includes(j.meta.reversalOfType)) && j.date >= from && j.date <= to)
+  const typeOf = (j) => (j.type === 'reversal' ? j.meta.reversalOfType : j.type) // reversals are stored negated, so they take the sign of what they reverse
+  return books.journals.filter((j) => j.entityId === entityId && j.status === 'posted' && j.meta?.gst && kinds.includes(typeOf(j)) && j.date >= from && j.date <= to)
     .sort((a, b) => a.date.localeCompare(b.date))
-    .map((j) => ({ j, date: j.date, number: j.number, party: accs.get(j.partyId)?.name || '—', gstin: j.meta.gst.partyGstin || '', invoiceNo: j.meta.gst.invoiceNo || j.ref, ...pickTax(j.meta.gst, j.type === 'credit_note' || j.type === 'debit_note') }))
+    .map((j) => ({ j, date: j.date, number: j.number, party: accs.get(j.partyId)?.name || '—', gstin: j.meta.gst.partyGstin || '', invoiceNo: j.meta.gst.invoiceNo || j.ref, ...pickTax(j.meta.gst, ['credit_note', 'debit_note'].includes(typeOf(j))) }))
 }
 const pickTax = (g, neg) => { const s = neg ? -1 : 1; return { taxable: s * g.taxable, cgst: s * g.cgst, sgst: s * g.sgst, igst: s * g.igst, total: s * g.total, rcm: !!g.rcm, itc: g.itc !== false } }
 
+// Uses input credit in the order the law allows (s.49, 49A, 49B, rule 88A): IGST credit first (IGST, then CGST / SGST
+// where their own credit falls short), then CGST against CGST and IGST, then SGST against SGST and IGST. CGST and SGST
+// credit never pay each other. Returns what to use, what is payable in cash and the credit left.
+export function gstSetOff(output, credit) {
+  const due = { igst: Math.max(0, output.igst), cgst: Math.max(0, output.cgst), sgst: Math.max(0, output.sgst) }
+  const left = { igst: Math.max(0, credit.igst), cgst: Math.max(0, credit.cgst), sgst: Math.max(0, credit.sgst) }
+  const used = { igst: 0, cgst: 0, sgst: 0 }, uses = []
+  const pay = (from, head, max = Infinity) => { const amt = Math.min(left[from], due[head], Math.max(0, max)); if (amt > 0) { left[from] -= amt; due[head] -= amt; used[from] += amt; uses.push({ from, head, amt }) } }
+  pay('igst', 'igst')
+  const short = { cgst: Math.max(0, due.cgst - left.cgst), sgst: Math.max(0, due.sgst - left.sgst) }
+  if (left.igst < short.cgst + short.sgst) { const share = Math.round((left.igst * short.cgst) / (short.cgst + short.sgst)); pay('igst', 'cgst', share); pay('igst', 'sgst', short.sgst) } else { pay('igst', 'cgst', short.cgst); pay('igst', 'sgst', short.sgst) }
+  pay('igst', 'cgst'); pay('igst', 'sgst')
+  pay('cgst', 'cgst'); pay('cgst', 'igst'); pay('sgst', 'sgst'); pay('sgst', 'igst')
+  return { uses, used, payable: due, left, cash: due.igst + due.cgst + due.sgst }
+}
+
+const HEADS = ['igst', 'cgst', 'sgst']
+const sumHeads = (x) => HEADS.reduce((t, h) => t + x[h], 0)
 export function gstSummary(books, entityId, { from, to }) {
-  const out = { cgst: 0, sgst: 0, igst: 0 }, inp = { cgst: 0, sgst: 0, igst: 0 }, rcm = { cgst: 0, sgst: 0, igst: 0 }
+  const zero = () => ({ cgst: 0, sgst: 0, igst: 0 })
+  const out = zero(), gross = zero(), rcm = zero(), permanent = zero(), temporary = zero(), reclaimed = zero()
   let taxableSales = 0, taxablePurchases = 0
   for (const r of registers(books, entityId, { from, to, kind: 'sales' })) { out.cgst += r.cgst; out.sgst += r.sgst; out.igst += r.igst; taxableSales += r.taxable }
   for (const r of registers(books, entityId, { from, to, kind: 'purchase' })) {
     taxablePurchases += r.taxable
     if (r.rcm) { rcm.cgst += r.cgst; rcm.sgst += r.sgst; rcm.igst += r.igst }
-    if (r.itc) { inp.cgst += r.cgst; inp.sgst += r.sgst; inp.igst += r.igst }
+    if (r.itc) { gross.cgst += r.cgst; gross.sgst += r.sgst; gross.igst += r.igst }
   }
+  for (const j of books.journals) {
+    const x = j.meta?.itcRev
+    if (!x || j.entityId !== entityId || j.status !== 'posted' || j.date < from || j.date > to) continue
+    const box = x.table === '4B1' ? permanent : x.table === '4B2' ? temporary : reclaimed
+    for (const h of HEADS) box[h] += j.type === 'reversal' ? -x[h] : x[h]
+  }
+  // credit available to use: table 4(A) (with reclaimed credit) less the reversals in 4(B)(1) and 4(B)(2)
+  const inp = zero()
+  for (const h of HEADS) inp[h] = gross[h] + reclaimed[h] - permanent[h] - temporary[h]
   const liability = { cgst: out.cgst + rcm.cgst, sgst: out.sgst + rcm.sgst, igst: out.igst + rcm.igst }
-  const totalOut = liability.cgst + liability.sgst + liability.igst
-  const totalIn = inp.cgst + inp.sgst + inp.igst
-  return { output: out, input: inp, rcm, liability, taxableSales, taxablePurchases, totalOut, totalIn, netPayable: Math.max(0, totalOut - totalIn), carryForward: Math.max(0, totalIn - totalOut) }
+  const setOff = gstSetOff(out, inp)
+  return { output: out, input: inp, grossItc: gross, permanent, temporary, reclaimed, rcm, liability, taxableSales, taxablePurchases, totalOut: sumHeads(liability), totalIn: sumHeads(inp), setOff, netPayable: setOff.cash + Math.max(0, sumHeads(rcm)), carryForward: sumHeads(setOff.left) }
 }
 
 export function monthlySeries(books, entityId, fy) {
@@ -530,49 +638,4 @@ export function monthlySeries(books, entityId, fy) {
     m[k].cash = cashAccs.reduce((s, a) => s + (bal.get(a.id)?.closing || 0), 0)
   }
   return months.map((k) => m[k])
-}
-
-// ───────────────────────── inventory (weighted average, periodic in P&L) ─────────────────────────
-function itemMovements(books, entityId, to) {
-  const mv = []
-  for (const j of books.journals) {
-    if (j.entityId !== entityId || j.status !== 'posted' || j.date > to || !j.meta?.items?.length) continue
-    const kind = j.type === 'reversal' ? j.meta.reversalOfType : j.type
-    // reversal journals store negated qty/amount; normalise to positive and flag the direction flip instead
-    for (const it of j.meta.items) mv.push({ date: j.date, at: j.postedAt || 0, kind, ...it, reversal: j.type === 'reversal', qty: Math.abs(it.qty), amount: Math.abs(it.amount) })
-  }
-  // physical stock adjustments (shortage / excess / damage) — quantity only, valued at weighted average
-  for (const a of books.stockAdj || []) if (a.entityId === entityId && a.date <= to) mv.push({ date: a.date, at: a.at || 0, kind: a.qty > 0 ? 'adjust_in' : 'adjust_out', itemId: a.itemId, qty: Math.abs(a.qty), amount: 0 })
-  return mv.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at)
-}
-export function stockSummary(books, entityId, { from, to }) {
-  const items = books.items.filter((i) => i.entityId === entityId)
-  const state = new Map(items.map((i) => [i.id, { item: i, qty: i.opening?.qty || 0, value: i.opening?.value || 0, openQty: 0, openValue: 0, inQty: 0, inValue: 0, outQty: 0, outValue: 0, opened: false }]))
-  const snap = (s) => { if (!s.opened) { s.openQty = s.qty; s.openValue = s.value; s.opened = true } }
-  for (const m of itemMovements(books, entityId, to)) {
-    const s = state.get(m.itemId); if (!s) continue
-    if (from && m.date >= from) snap(s)
-    const avg = s.qty > 0 ? s.value / s.qty : 0
-    // a reversal flips the direction of the original movement; adjustments carry their own direction
-    const inward = m.kind === 'adjust_in' || (m.kind !== 'adjust_out' && (m.kind === 'purchase' || m.kind === 'credit_note') !== !!m.reversal)
-    const qty = m.qty
-    if (inward) {
-      const val = m.kind === 'purchase' && !m.reversal ? m.amount : Math.round(avg * qty)
-      s.qty += qty; s.value += val
-      if (!from || m.date >= from) { s.inQty += qty; s.inValue += val }
-    } else {
-      const val = Math.round(avg * qty)
-      s.qty -= qty; s.value -= val
-      if (!from || m.date >= from) { s.outQty += qty; s.outValue += val }
-    }
-    if (s.qty <= 0) { s.qty = Math.max(0, s.qty); if (s.qty === 0) s.value = 0 }
-  }
-  const rows = [...state.values()].map((s) => { snap(s); return { ...s, avgCost: s.qty ? Math.round(s.value / s.qty) : 0 } })
-  return { rows, total: rows.reduce((t, r) => t + r.value, 0) }
-}
-export function stockValueAt(books, entityId, date) {
-  return stockSummary(books, entityId, { to: date }).total
-}
-export function stockOnHand(books, entityId, itemId, date) {
-  return stockSummary(books, entityId, { to: date }).rows.find((r) => r.item.id === itemId)?.qty || 0
 }

@@ -25,8 +25,9 @@ import { seedMessages } from './messages.js'
 import { seedAgreements } from './agreements.js'
 import { seedQueries } from './queries.js'
 import { seedTaxRecords } from './taxrecords.js'
+import { seedErp } from './erp.js'
 
-export const SEED_VERSION = 23
+export const SEED_VERSION = 24
 
 export function buildSeed(today = todayIso()) {
   const curFy = fyOf(today)
@@ -67,6 +68,7 @@ export function buildSeed(today = todayIso()) {
   seedAgreements(db, { today })
   seedQueries(db, { today })
   seedTaxRecords(db, { today })
+  seedErp(db, { today })
   db.meta.focusMonth = focus
   return db
 }

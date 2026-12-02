@@ -3,9 +3,9 @@
 // risk & dependency, client & business growth, and revenue & collection. Detailed analysis lives in the modules.
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { LayoutGrid, RotateCcw, ListChecks, Users, ShieldAlert, TrendingUp, Wallet, ArrowRight, CalendarDays, Clock } from 'lucide-react'
+import { LayoutGrid, RotateCcw, ListChecks, Users, ShieldAlert, TrendingUp, Wallet, ArrowRight, CalendarDays, Clock, Building2, ClipboardCheck, Kanban, Calculator, Receipt, UserPlus } from 'lucide-react'
 import { useDb, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Empty } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Empty, HeroKpi } from '../../components/ui.jsx'
 import { StackBar, Bar, Columns, Bento, resetBento } from '../../components/viz.jsx'
 import { receivables, leakage, entityName, clientMovement, filingYear, teamToday, teamLoad, pipelineValue, leadFunnel, taskActions, clientGrowth, clientRiskDependency, revenueYear } from '../../state/selectors.js'
 import { clientHealth, HEALTH_BAND } from '../../domain/practice.js'
@@ -29,7 +29,7 @@ function useNow() {
 function TaskCentre({ db, data, tools }) {
   const nav = useNavigate()
   return (
-    <Tile title={<Head icon={ListChecks}>Action centre</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/work')}>All tasks</Button>}>
+    <Tile className="tile-t-indigo" title={<Head icon={ListChecks} tone="indigo">Action centre</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/work')}>All tasks</Button>}>
       <TaskTable db={db} data={data} />
     </Tile>
   )
@@ -40,7 +40,7 @@ function WorkCapacity({ team, load, tools }) {
   const over = load.filter((x) => x.util > 1).length, spare = load.filter((x) => x.util < 0.5).length
   const chips = [['present', `Present ${team.present.length}/${team.total}`, 'ok'], ['leave', `On leave ${team.leave.length}`, 'info'], ['absent', `Not in ${team.absent.length}`, team.absent.length ? 'bad' : 'neutral'], ['wfh', `Home ${team.wfh.length}`, 'info'], ['client', `Client place ${team.client.length}`, 'violet']]
   return (
-    <Tile title={<Head icon={Users}>Work capacity</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/people')}>Details</Button>}>
+    <Tile className="tile-t-teal" title={<Head icon={Users} tone="teal">Work capacity</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/people')}>Details</Button>}>
       <Verdict level={over ? 'watch' : 'good'} why={over ? `${over} overloaded · ${spare} have spare time` : `${spare} have spare time`} />
       <div className="row wrap gap-s mb">{chips.map(([k, l, t]) => <button key={k} type="button" className={`chip t-${t} chip-btn`} onClick={() => nav('/people')}>{l}</button>)}</div>
       <div className="tiny faint mb-s">Booked next 5 working days</div>
@@ -59,7 +59,7 @@ function RiskDependency({ rd, tools }) {
   const flagged = rd.risk.filter((r) => r.band !== 'healthy').slice(0, 5)
   const heavy = rd.top1 >= 0.25 || rd.top3 >= 0.5
   return (
-    <Tile title={<Head icon={ShieldAlert}>Client risk & dependency</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/compliance?view=control')}>Risk radar</Button>}>
+    <Tile className="tile-t-rose" title={<Head icon={ShieldAlert} tone="rose">Client risk & dependency</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/compliance?view=control')}>Risk radar</Button>}>
       <Verdict level={rd.atRisk ? 'act' : rd.watch || heavy ? 'watch' : 'good'} why={`${rd.atRisk} at risk · ${rd.watch} to watch`} />
       {flagged.length ? flagged.map((r) => <div key={r.entity.id} className="list-item click" style={{ padding: '6px 8px' }} onClick={() => nav(`/clients/${r.entity.id}`)}>
         <span className="grow" style={{ minWidth: 0 }}><b className="small">{r.entity.tradeName}</b><span className="tiny muted ellipsis" style={{ display: 'block' }}>{r.reason}</span></span>
@@ -79,10 +79,10 @@ function Growth({ g, mv, pipeline, funnel, current, tools }) {
   const nav = useNavigate()
   const now = g.months.at(-1)?.active ?? mv.active.length
   return (
-    <Tile title={<Head icon={TrendingUp}>Client & business growth</Head>} tools={tools} action={<span className="tiny faint">{g.fy.label}</span>}>
+    <Tile className="tile-t-violet" title={<Head icon={TrendingUp} tone="violet">Client & business growth</Head>} tools={tools} action={<span className="tiny faint">{g.fy.label}</span>}>
       <Verdict level={mv.net < 0 ? 'watch' : 'good'} why={`${g.start} clients at the start of the year → ${now} ${current ? 'now' : 'at year end'}`} />
       <div className="tiny faint mb-s">New clients each month</div>
-      <Columns data={g.months.map((m) => ({ label: fmtMonthShort(m.key).split(' ')[0], value: m.added }))} height={96} tone="accent" format={(v) => `${v} new`} highlightLast={current} />
+      <Columns data={g.months.map((m) => ({ label: fmtMonthShort(m.key).split(' ')[0], value: m.added }))} height={96} colorful format={(v) => `${v} new`} highlightLast={current} />
       <div className="mt">
         <Line label="New clients" value={`+${mv.added.length}`} tone="ok" onClick={() => nav(`/clients?show=added${current ? '' : `&fy=${g.fy.id}`}`)} />
         <Line label="Clients left" value={`−${mv.left.length}`} tone={mv.left.length ? 'bad' : undefined} onClick={() => nav(`/clients?show=left${current ? '' : `&fy=${g.fy.id}`}`)} />
@@ -100,7 +100,7 @@ function Revenue({ db, rev, rec, leak, tools }) {
   const nav = useNavigate()
   const max = Math.max(1, ...rev.months.flatMap((m) => [m.billed, m.collected]))
   return (
-    <Tile title={<Head icon={Wallet}>Revenue & collection</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/billing?tab=receivables')}>Billing</Button>}>
+    <Tile className="tile-t-emerald" title={<Head icon={Wallet} tone="emerald">Revenue & collection</Head>} tools={tools} action={<Button size="xs" onClick={() => nav('/billing?tab=receivables')}>Billing</Button>}>
       <Verdict level={rec.total && rec.overdue / rec.total > 0.5 ? 'act' : rev.rate < 0.8 ? 'watch' : 'good'} why={`${pct(rev.rate)} of billing collected${rec.overdue ? ` · ${pct(rec.total ? rec.overdue / rec.total : 0)} of unpaid fees overdue` : ''}`} />
       <div className="row mb" style={{ gap: 8 }}>
         <div className="kpi grow"><span className="v">{inrShort(rev.billed)}</span><span className="l"><i className="sw sw-billed" />Billed</span></div>
@@ -125,7 +125,7 @@ function Revenue({ db, rev, rec, leak, tools }) {
 }
 
 export default function PartnerRadar() {
-  const { db, rev: version } = useDb(); const { user } = useSession(); const today = useToday()
+  const { db, rev: version } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
   const now = useNow()
   const [sp, setSp] = useSearchParams()
   const [editing, setEditing] = useState(false)
@@ -155,7 +155,9 @@ export default function PartnerRadar() {
   const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
   return (
     <>
-      <PageHeader title={`${greet(now.getHours())}, ${firstName(user.name)}`}
+      <PageHeader eyebrow="EXECUTIVE COMMAND CENTER" title={`${greet(now.getHours())}, ${firstName(user.name)}`}
+        subtitle="Real-time firm intelligence across client portfolio, collections, compliance health, and bandwidth."
+        live
         actions={<>
           <label className="row gap-s small dash-fy"><span className="muted">Financial year</span><select className="select" value={fy.id} onChange={(e) => setSp(e.target.value === thisFy.id ? {} : { fy: e.target.value }, { replace: true })}>{years.map((y) => <option key={y.id} value={y.id}>{y.label}{y.id === thisFy.id ? ' (current)' : ''}</option>)}</select></label>
           {editing && <Button size="sm" icon={RotateCcw} onClick={() => { resetBento('partner5'); force((x) => x + 1) }}>Reset layout</Button>}
@@ -163,6 +165,20 @@ export default function PartnerRadar() {
         </>}>
         <div className="row wrap dash-when"><span className="row gap-s"><CalendarDays size={14} />{fmtWeekday(today)}, {fmtDate(today)}</span><span className="row gap-s"><Clock size={14} /><b className="num">{time}</b></span>{!current && <Chip tone="warn">Showing {fy.label} · tasks, team, risk and money to collect are as of today</Chip>}</div>
       </PageHeader>
+      <div className="grid g4 mb">
+        <HeroKpi icon={Building2} label="Active Portfolio" value={d.mv.active.length} sub={`+${d.mv.added.length} joined · −${d.mv.left.length} left`} tag={d.mv.fy.label} tone="indigo" onClick={() => nav(`/clients?show=active${current ? '' : `&fy=${d.mv.fy.id}`}`)} />
+        <HeroKpi icon={Wallet} label="Collection Velocity" value={pct(d.rev.rate)} sub={`${inrShort(d.rev.collected)} collected · ${inrShort(d.rec.overdue)} overdue`} tag={d.rev.fy.label} tone="green" onClick={() => nav('/billing?tab=receivables')} />
+        <HeroKpi icon={ClipboardCheck} label="Sign-Offs Queued" value={actions.length} sub={`${actions.filter((a) => a.urgency >= 3).length} urgent · ${d.filings.remaining} filings open`} tag="Action" tone="amber" onClick={() => nav('/work/review')} />
+        <HeroKpi icon={ShieldAlert} label="Risk & Overdue" value={d.filings.overdue + d.rd.atRisk} sub={`${d.filings.overdue} overdue filings · ${d.rd.atRisk} at-risk clients`} tag={d.filings.overdue + d.rd.atRisk ? 'Attention' : 'Clear'} tone="red" onClick={() => nav('/compliance?view=control')} />
+      </div>
+      <div className="quick-bar mb">
+        <span className="quick-lbl">Quick jump</span>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#4f46e5' }} onClick={() => nav('/clients/new')}><UserPlus size={14} />Onboard Client</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#0ea5e9' }} onClick={() => nav('/work/kanban')}><Kanban size={14} />Tasks Kanban</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#8b5cf6' }} onClick={() => nav('/compliance?view=calendar')}><CalendarDays size={14} />Compliance Calendar</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#0d9488' }} onClick={() => nav('/accounting')}><Calculator size={14} />Entity Books</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#10b981' }} onClick={() => nav('/billing?tab=invoices')}><Receipt size={14} />Billing &amp; Invoices</button>
+      </div>
       <Bento id="partner5" tiles={tiles} editing={editing} />
     </>
   )

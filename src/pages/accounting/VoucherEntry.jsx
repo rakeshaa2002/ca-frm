@@ -9,7 +9,7 @@ import { can } from '../../domain/rbac.js'
 import { parseAmount, toPaise } from '../../lib/amount.js'
 import { amtP, inrP, drcr } from '../../lib/format.js'
 import { stateName } from '../../lib/validate.js'
-import { useBooks, DIRTY } from './Books.jsx'
+import { useBooks, DIRTY } from './useBooks.js'
 
 const TYPES = [['contra', 'Contra', 'F4'], ['payment', 'Payment', 'F5'], ['receipt', 'Receipt', 'F6'], ['journal', 'Journal', 'F7'], ['sales', 'Sales', 'F8'], ['purchase', 'Purchase', 'F9'], ['credit_note', 'Credit note', '^F8'], ['debit_note', 'Debit note', '^F9']]
 const KEYMAP = { F4: 'contra', F5: 'payment', F6: 'receipt', F7: 'journal', F8: 'sales', F9: 'purchase' }

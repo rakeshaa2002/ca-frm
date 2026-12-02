@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Play, Square, Timer, FileText, BellRing, Crosshair } from 'lucide-react'
+import { Play, Square, Timer, FileText, BellRing, Crosshair, ListTodo, AlertTriangle } from 'lucide-react'
 import { CheckInPanel } from '../../app/CheckInButton.jsx'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Field, DueChip } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Field, DueChip, HeroKpi } from '../../components/ui.jsx'
 import { TaskLine, TaskStatus, TaskRing } from '../../components/work.jsx'
 import { visibleTasks, todayBuckets, BUCKETS, approvalsFor, entityName } from '../../state/selectors.js'
 import { riskOf } from '../../domain/tasks.js'
@@ -50,9 +50,16 @@ export default function StaffToday() {
   const files = db.documents.filter((d) => tasks.some((t) => t.entityId === d.entityId && t.assigneeId === user.id)).map((d) => ({ d, at: d.versions.at(-1).at })).sort((a, c) => c.at - a.at).slice(0, 5)
   const tpl = next && TEMPLATES[next.templateId]
   const stepIdx = next ? Math.min((tpl?.sop.length || 1) - 1, Math.floor((next.checklist.filter((c) => c.done).length / Math.max(1, next.checklist.length)) * (tpl?.sop.length || 1))) : 0
+  const loggedToday = db.timesheets.filter((t) => t.userId === user.id && t.date === today).reduce((s, t) => s + t.hours, 0)
   return (
     <>
-      <PageHeader title={`Hello ${firstName(user.name)} — here’s your day`} subtitle={`${queue.length} open task(s): ${b.overdue.length} overdue, ${b.dueToday.length} due today, ${b.waitingClient.length} waiting on clients.`} />
+      <PageHeader eyebrow="MY DESK" title={`Hello ${firstName(user.name)} — here’s your day`} subtitle={`${queue.length} open task(s): ${b.overdue.length} overdue, ${b.dueToday.length} due today, ${b.waitingClient.length} waiting on clients.`} live />
+      <div className="grid g4 mb">
+        <HeroKpi icon={ListTodo} label="Open Queue" value={queue.length} sub={`${reviews.length} waiting on review`} tag="Active" tone="indigo" onClick={() => nav('/work')} />
+        <HeroKpi icon={AlertTriangle} label="Due Today & Overdue" value={b.overdue.length + b.dueToday.length} sub={`${b.overdue.length} overdue · ${b.dueToday.length} due today`} tag={b.overdue.length ? 'Urgent' : 'Today'} tone="red" onClick={() => nav('/work?bucket=overdue')} />
+        <HeroKpi icon={BellRing} label="Waiting on Clients" value={waiting.length} sub={`${b.waitingClient.length} task(s) on hold for files`} tag="Follow up" tone="amber" onClick={() => nav('/documents?view=requests&status=open')} />
+        <HeroKpi icon={Timer} label="Logged Today" value={`${loggedToday.toFixed(1)} h`} sub="Timesheet entries today" tag="Time" tone="teal" onClick={() => nav('/people')} />
+      </div>
       <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(280px, 1fr)', alignItems: 'start' }}>
         <div className="col gap-l">
           {next && (

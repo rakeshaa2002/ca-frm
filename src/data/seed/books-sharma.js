@@ -2,7 +2,7 @@
 // financial years: last FY is generated, closed via the real year-end routine, then the current FY
 // runs to yesterday. A few anomalies are planted on purpose for the reviewer demo.
 import { rng } from '../../lib/rng.js'
-import { addDays, diffDays, monthEnd, monthKey, isSunday, fyMonths, addMonths, monthStart } from '../../lib/dates.js'
+import { addDays, diffDays, maxIso, monthEnd, monthKey, isSunday, fyMonths, addMonths, monthStart } from '../../lib/dates.js'
 import { closeYear, createJournal, submitJournal } from '../../domain/ledger.js'
 import { buildSales, buildPurchase, buildPayment, buildReceipt, buildContra } from '../../domain/gst.js'
 import { P, acc, party, commonAccounts, setupBooks, makePoster, line, gstSettlement, tdsDeposit, lastWorkday } from './books-common.js'
@@ -192,11 +192,12 @@ export function seedSharma(db, { prevFy, curFy, today }) {
 
   // ── drafts and pending approvals (maker-checker queue)
   const now = Date.now()
+  const recent = (n) => maxIso(addDays(today, -n), curFy.start) // never in the year that has just closed
   const draftSale = createJournal(books, buildSales(books, { entityId: EID, partyId: A('c2'), date: today, invoiceNo: `ST/${curFy.short}/DRAFT`, lines: [{ accountId: A('sal5'), taxable: P(1640) * 40, rate: 5, itemId: item('rice').id, qty: 40 }, { accountId: A('sal18'), taxable: P(2620) * 12, rate: 18, itemId: item('soap').id, qty: 12 }] }), { by: 'u_meera', now: now - 3600000 })
   draftSale.history = []
-  const sub = createJournal(books, buildPurchase(books, { entityId: EID, partyId: A('v2'), date: addDays(today, -1), invoiceNo: `DCP/${curFy.short}/9921`, lines: [{ accountId: A('pur18'), taxable: P(1700) * 30, rate: 18, itemId: item('deterg').id, qty: 30 }] }), { by: 'u_meera', now: now - 26 * 3600000 })
+  const sub = createJournal(books, buildPurchase(books, { entityId: EID, partyId: A('v2'), date: recent(1), invoiceNo: `DCP/${curFy.short}/9921`, lines: [{ accountId: A('pur18'), taxable: P(1700) * 30, rate: 18, itemId: item('deterg').id, qty: 30 }] }), { by: 'u_meera', now: now - 26 * 3600000 })
   submitJournal(books, sub.id, { by: 'u_meera', now: now - 25 * 3600000 }); sub.history = []
-  const dpay = createJournal(books, buildPayment(books, { entityId: EID, date: addDays(today, -1), bankId: A('bank'), payeeId: A('elec'), amount: P(4350), narration: 'BESCOM electricity bill — draft' }), { by: 'u_meera', now: now - 20 * 3600000 })
+  const dpay = createJournal(books, buildPayment(books, { entityId: EID, date: recent(1), bankId: A('bank'), payeeId: A('elec'), amount: P(4350), narration: 'BESCOM electricity bill — draft' }), { by: 'u_meera', now: now - 20 * 3600000 })
   dpay.history = []
 
   // half-year lock after review

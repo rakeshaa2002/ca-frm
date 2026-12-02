@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, ListTodo, ShieldAlert, FileWarning, FileUp, ClipboardCheck, Clock, ArrowRight } from 'lucide-react'
+import { AlertTriangle, ListTodo, ShieldAlert, ClipboardCheck, UsersRound, ArrowRight, Kanban, FileUp } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Modal, Avatar, Empty } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Modal, Avatar, Empty, HeroKpi, StatusBoard } from '../../components/ui.jsx'
 import { CapacityHeatmap, TaskStatus, AnomalyList } from '../../components/work.jsx'
 import { Bar } from '../../components/viz.jsx'
 import { visibleTasks, todayBuckets, approvalsFor, entityName, docsPending, bottlenecks, workYear, upcomingDeadlines, teamToday } from '../../state/selectors.js'
@@ -80,37 +80,46 @@ export default function ManagerDesk() {
   const missingDocs = docs.filter((r) => r.status !== 'uploaded').length
   const uploadsToReview = docs.filter((r) => r.status === 'uploaded').length
   const due7 = b.next7.length + b.dueToday.length
+  const openTasks = tasks.filter(isOpen).length
 
-  const kpis = [
-    [ListTodo, 'Team open', tasks.filter(isOpen).length, `${b.overdue.length} overdue`, b.overdue.length ? 'var(--bad)' : undefined, '/work?scope=team'],
-    [ShieldAlert, 'Blocked', blocked, blocked ? 'Needs unblocking' : 'No blockers', blocked ? 'var(--bad)' : undefined, '/work?status=blocked&scope=team'],
-    [FileWarning, 'Missing documents', missingDocs, missingDocs ? 'Requested from clients' : 'All received', missingDocs ? 'var(--warn)' : undefined, '/documents?view=requests&status=open'],
-    [FileUp, 'Uploads to review', uploadsToReview, uploadsToReview ? 'Verify client uploads' : 'Nothing pending', uploadsToReview ? 'var(--accent)' : undefined, '/documents?view=requests&status=uploaded'],
-    [ClipboardCheck, 'Review queue', approvals.length, approvals.length ? 'Waiting for sign-off' : 'All signed off', approvals.length ? 'var(--violet)' : undefined, '/work/review'],
-    [Clock, 'Due next 7 days', due7, `${b.dueToday.length} due today`, due7 ? 'var(--warn)' : undefined, '/work?bucket=next7&scope=team'],
-  ]
+  const stages = useMemo(() => [
+    { key: 'not_started', label: 'Not Started', count: tasks.filter((t) => t.status === 'not_started').length, color: '#6366f1', to: '/work?status=not_started&scope=team' },
+    { key: 'in_progress', label: 'In Progress', count: tasks.filter((t) => ['in_progress', 'changes_requested'].includes(t.status)).length, color: '#4f46e5', to: '/work?status=in_progress&scope=team' },
+    { key: 'waiting', label: 'Waiting / Blocked', count: tasks.filter((t) => ['waiting_client', 'blocked'].includes(t.status)).length, color: '#f59e0b', to: '/work?status=waiting_client&scope=team' },
+    { key: 'review', label: 'Under Review', count: tasks.filter((t) => ['ready_for_review', 'approved'].includes(t.status)).length, color: '#8b5cf6', focus: approvals.length > 0, to: '/work/review' },
+    { key: 'completed', label: 'Completed', count: tasks.filter((t) => !isOpen(t)).length, color: '#10b981', to: '/work?scope=team' },
+  ], [tasks, approvals.length])
 
   return (
     <>
       <PageHeader
+        eyebrow="TEAM COMMAND DESK"
         title={`${firstName(user.name)}’s desk`}
-        subtitle="Team workload, filing progress, deadlines, and quality control at a glance."
+        subtitle="Your team's engagements, productivity, deadlines and pending items — at a glance."
+        live
         actions={<Button icon={ClipboardCheck} variant="primary" onClick={() => nav('/work/review')}>Open review queue ({approvals.length})</Button>}
       />
 
-      <div className="grid mb" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))' }}>
-        {kpis.map(([I, l, v, sub, color, to]) => (
-          <Tile key={l} onClick={() => nav(to)}>
-            <div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div>
-            <div className="big-num" style={{ color }}>{v}</div>
-            <div className="tiny faint">{sub}</div>
-          </Tile>
-        ))}
+      <div className="grid g4 mb">
+        <HeroKpi icon={UsersRound} label="Team Members" value={team.length} sub={`${att.present.length} checked in today · ${att.leave.length} on leave`} tag="Today" tone="indigo" onClick={() => nav('/people')} />
+        <HeroKpi icon={ListTodo} label="Pending Tasks" value={openTasks} sub={`${missingDocs} docs requested · ${due7} due in 7d`} tag="Active" tone="amber" onClick={() => nav('/work?scope=team')} />
+        <HeroKpi icon={ShieldAlert} label="Overdue & Blocked" value={b.overdue.length + blocked} sub={`${b.overdue.length} overdue · ${blocked} blocked`} tag={b.overdue.length + blocked ? 'Urgent' : 'Clear'} tone="red" onClick={() => nav('/work?scope=team')} />
+        <HeroKpi icon={ClipboardCheck} label="Review Queue" value={approvals.length} sub={`${uploadsToReview} client upload(s) to verify`} tag="Ready" tone="green" onClick={() => nav('/work/review')} />
+      </div>
+
+      <StatusBoard className="mb" title="Status Board" subtitle="Where every team assignment currently stands" stages={stages} onSelect={(s) => nav(s.to)} />
+
+      <div className="quick-bar mb">
+        <span className="quick-lbl">Quick jump</span>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#4f46e5' }} onClick={() => nav('/work/board')}><Kanban size={14} />Reassign Board</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#0ea5e9' }} onClick={() => nav('/work/review')}><ClipboardCheck size={14} />Review Queue ({approvals.length})</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#f59e0b' }} onClick={() => nav('/documents?view=requests&status=uploaded')}><FileUp size={14} />Verify Uploads ({uploadsToReview})</button>
+        <button type="button" className="quick-pill" style={{ '--qp-color': '#10b981' }} onClick={() => nav('/people/attendance')}><UsersRound size={14} />Team Attendance</button>
       </div>
 
       <div className="bento mb">
         <div className="s7">
-          <Tile title="Team workload — next 5 working days" action={<Button size="xs" onClick={() => nav('/work/board')}>Reassign board</Button>}>
+          <Tile className="tile-t-blue" title="Team workload — next 5 working days" action={<Button size="xs" onClick={() => nav('/work/board')}>Reassign board</Button>}>
             <div className="row wrap gap-s mb-s">
               <Chip tone="ok" dot>Present {att.present.length}/{att.total}</Chip>
               <Chip tone="info">On leave {att.leave.length}</Chip>
@@ -122,7 +131,7 @@ export default function ManagerDesk() {
         </div>
 
         <div className="s5">
-          <Tile title={`Review queue · ${approvals.length}`} action={<Button size="xs" onClick={() => nav('/work/review')}>Open</Button>}>
+          <Tile className="tile-t-violet" title={`Review queue · ${approvals.length}`} action={<Button size="xs" onClick={() => nav('/work/review')}>Open</Button>}>
             {approvals.slice(0, 6).map((a) => (
               <div key={a.kind + a.id} className="list-item click" onClick={() => nav(a.link)}>
                 <Chip tone="violet">{a.kind}</Chip>
@@ -138,22 +147,23 @@ export default function ManagerDesk() {
         </div>
 
         <div className="s6">
-          <Tile title="Filings & work by service" action={<Button size="xs" onClick={() => nav('/work')}>All tasks</Button>}>
+          <Tile className="tile-t-emerald" title="Filings & work by service" action={<Button size="xs" onClick={() => nav('/work')}>All tasks</Button>}>
             <div className="row wrap gap-s mb-s">
               <Chip tone="ok" dot>Completed {wy.completed}</Chip>
               <Chip tone="info">In process {wy.inprocess}</Chip>
               {wy.overdue > 0 && <Chip tone="bad" dot pulse>{wy.overdue} overdue</Chip>}
             </div>
             <div className="col gap-s">
-              {wy.byCategory.slice(0, 6).map((c) => {
+              {wy.byCategory.slice(0, 6).map((c, i) => {
                 const ratio = c.total ? c.done / c.total : 0
+                const barTones = ['#4f46e5', '#0ea5e9', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899']
                 return (
                   <div key={c.name} className="click" onClick={() => nav('/work')} style={{ padding: '4px 0' }}>
                     <div className="row sb small mb-s">
                       <b>{c.name}</b>
                       <span className="muted num">{c.done}/{c.total} ({pct(ratio)})</span>
                     </div>
-                    <Bar value={ratio} tone={ratio >= 0.8 ? 'ok' : ratio >= 0.4 ? 'accent' : 'warn'} height={8} />
+                    <Bar value={ratio} tone={barTones[i % barTones.length]} height={8} />
                   </div>
                 )
               })}
@@ -163,7 +173,7 @@ export default function ManagerDesk() {
         </div>
 
         <div className="s6">
-          <Tile title="Upcoming deadlines — next 14 days" action={<Button size="xs" onClick={() => nav('/compliance')}>Calendar</Button>}>
+          <Tile className="tile-t-amber" title="Upcoming deadlines — next 14 days" action={<Button size="xs" onClick={() => nav('/compliance')}>Calendar</Button>}>
             {!deadlines.length ? <Empty title="No statutory due dates in the next 14 days" /> : (
               <div className="col gap-s">
                 {deadlines.slice(0, 5).map((d) => (

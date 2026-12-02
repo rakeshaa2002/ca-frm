@@ -6,7 +6,7 @@ import * as L from '../../domain/ledger.js'
 import { amtP, inrP } from '../../lib/format.js'
 import { fmtDate, prevFy } from '../../lib/dates.js'
 import { toCsv, download } from '../../lib/csv.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { markGuide } from '../../app/DemoGuide.jsx'
 
 const amt = (p) => (p < 0 ? `(${amtP(-p)})` : amtP(p))

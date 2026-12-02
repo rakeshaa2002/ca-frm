@@ -14,7 +14,7 @@ import * as T from '../../domain/trade.js'
 import { userName } from '../../state/selectors.js'
 import { inrP, inrShort, pct } from '../../lib/format.js'
 import { fmtDate, fmtShort } from '../../lib/dates.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { VoucherDrawer } from './DayBook.jsx'
 
 const VIEWS = [['assets', 'Fixed assets'], ['budgets', 'Budgets'], ['costcentres', 'Cost centres'], ['recurring', 'Recurring journals'], ['quality', 'Quality checker']]

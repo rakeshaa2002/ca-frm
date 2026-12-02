@@ -1,50 +1,35 @@
 // Client accounting workspace (blueprint §8, §15 journals/post/reports, §18 "Voucher posting",
 // "Entity isolation", "Bank reconciliation"). Every call is permission- and entity-checked.
 import { fail } from '../../domain/errors.js'
-import { requirePerm, requireEntity, can } from '../../domain/rbac.js'
+import { requirePerm, can } from '../../domain/rbac.js'
 import * as L from '../../domain/ledger.js'
 import { buildVoucher, buildPayment, buildReceipt } from '../../domain/gst.js'
 import { proposeMatches, applyMatch, unmatch, previewStatement, applyStatement, bankState } from '../../domain/bankrec.js'
 import { GROUPS } from '../../domain/ledger.js'
 import { uid } from '../../lib/rng.js'
 import * as T from '../../domain/trade.js'
+import * as E from '../../domain/erp.js'
 import * as FA from '../../domain/fixedassets.js'
 import { isGstin } from '../../lib/validate.js'
+import { booksKit } from './booksKit.js'
 
 export function accountingApi(ctx) {
   const { tx, done, now } = ctx
   const getJ = (d, id) => d.books.journals.find((j) => j.id === id) || fail('NOT_FOUND', 'Voucher not found')
   const label = (j) => `${L.VTYPES[j.type]?.label || j.type} ${j.number || '(draft)'}`
-  const guard = (d, u, entityId) => {
-    if (!d.books.settings[entityId]) fail('NOT_FOUND', 'These books do not exist')
-    if (entityId === d.firm.entityId) { if (!can(u, 'accounting.firm_books')) fail('FORBIDDEN', 'The firm’s own books are restricted to partners and billing staff') }
-    else requireEntity(d, u, entityId)
-  }
+  // Links to other records are set only by the services that check them, never taken from a voucher form.
+  const plain = (form, entityId) => ({ ...form, entityId, meta: undefined, ...(form.lines ? { lines: form.lines.map(({ grnQty, grnValue, places, basis, ...l }) => l) } : {}) })
+  const ownForm = (j) => !j.source && !['lines', 'pos', 'ecom', 'ecomSettlement', 'itcRev', 'gstAdj', 'returnOf', 'autoReverse', 'pdcId', 'depreciationRun', 'fromDoc'].some((k) => j.meta?.[k])
+  const { guard, openDate, needStock, noShortage, itemsOf, tellChecker, enterVoucher, doneWord } = booksKit(ctx)
   return {
     // POST /api/accounting/{entityId}/journals — create a balanced draft; optional submit / post
-    createVoucher(actorId, entityId, type, form, { action = 'draft', confirmDuplicate = false } = {}) {
+    createVoucher(actorId, entityId, type, form, { action = 'draft', confirmDuplicate = false, id = null } = {}) {
       return tx(actorId, `voucher.${action}`, (d, u) => {
         requirePerm(u, 'accounting.create', 'enter vouchers')
         guard(d, u, entityId)
-        const input = buildVoucher(d.books, type, { ...form, entityId })
-        const j = L.createJournal(d.books, input, { by: u.id, now: now() })
-        if (form.costCentre) { if (!(d.books.costCentres || []).some((c) => c.id === form.costCentre && c.entityId === entityId)) fail('VALIDATION', 'Unknown cost centre'); j.costCentre = form.costCentre }
-        if (action !== 'draft') {
-          const errs = L.validateJournal(d.books, j)
-          if (errs.length) fail(errs[0].code, errs[0].message, errs)
-          const dups = L.findDuplicates(d.books, j)
-          if (dups.length && !confirmDuplicate) fail('DUPLICATE', `Possible duplicate of ${dups.map((x) => x.number || 'a draft').join(', ')} — same party, amount and date range`, { duplicates: dups.map((x) => x.id) })
-        }
-        if (action === 'submit' || action === 'post') L.submitJournal(d.books, j.id, { by: u.id, now: now() })
-        if (action === 'post') {
-          if (!can(u, 'accounting.post_direct')) fail('MAKER_CHECKER', 'Your entry needs a checker — submit it for approval')
-          L.postJournal(d.books, j.id, { by: u.id, now: now(), direct: true })
-        }
-        if (j.status === 'submitted') {
-          const checker = d.engagements.find((g) => g.entityId === entityId && g.service === 'bookkeeping')?.team?.senior || 'u_prakash'
-          if (checker !== u.id) ctx.notify(d, checker, { type: 'voucher', title: `Voucher awaiting approval — ${d.books.settings[entityId].name}`, body: `${L.VTYPES[type].label} by ${u.name}: ₹${(L.journalTotal(j) / 100).toLocaleString('en-IN')}`, link: `/accounting/${entityId}/daybook?status=submitted` })
-        }
-        return done({ id: j.id, status: j.status, number: j.number }, { target: { type: 'journal', id: j.id, label: label(j) }, entityId, summary: `${L.VTYPES[type].label} ${action === 'draft' ? 'saved as draft' : action === 'submit' ? 'submitted for approval' : `posted directly as ${j.number}`} — ₹${(L.journalTotal(j) / 100).toLocaleString('en-IN')}` })
+        if (id && !ownForm(getJ(d, id))) fail('IMMUTABLE', 'Edit this draft on the screen it was made on')
+        const j = enterVoucher(d, u, entityId, buildVoucher(d.books, type, plain(form, entityId)), { action, confirmDuplicate, id, costCentre: form.costCentre })
+        return done({ id: j.id, status: j.status, number: j.number }, { target: { type: 'journal', id: j.id, label: label(j) }, entityId, summary: `${L.VTYPES[j.type].label} ${doneWord(j, action)} — ₹${(L.journalTotal(j) / 100).toLocaleString('en-IN')}` })
       })
     },
     updateDraft(actorId, id, type, form) {
@@ -52,7 +37,8 @@ export function accountingApi(ctx) {
         requirePerm(u, 'accounting.create', 'edit vouchers')
         const j = getJ(d, id); guard(d, u, j.entityId)
         if (j.createdBy !== u.id && !can(u, 'accounting.approve')) fail('FORBIDDEN', 'Only the maker can edit this draft')
-        const input = buildVoucher(d.books, type, { ...form, entityId: j.entityId })
+        if (!ownForm(j)) fail('IMMUTABLE', 'Edit this draft on the screen it was made on')
+        const input = buildVoucher(d.books, type, plain(form, j.entityId))
         L.updateDraft(d.books, id, { ...input, type }, { by: u.id, now: now() })
         return done(true, { target: { type: 'journal', id }, entityId: j.entityId, summary: `Draft edited (${label(j)})` })
       })
@@ -67,7 +53,7 @@ export function accountingApi(ctx) {
         const before = j.status
         if (step === 'submit') { requirePerm(u, 'accounting.create', 'submit vouchers'); L.submitJournal(d.books, id, { by: u.id, now: now() }) }
         if (step === 'approve' || step === 'approve_post') { requirePerm(u, 'accounting.approve', 'approve vouchers'); L.approveJournal(d.books, id, { by: u.id, now: now() }) }
-        if (step === 'post' || step === 'approve_post') { requirePerm(u, 'accounting.post', 'post vouchers'); L.postJournal(d.books, id, { by: u.id, now: now() }) }
+        if (step === 'post' || step === 'approve_post') { requirePerm(u, 'accounting.post', 'post vouchers'); L.postJournal(d.books, id, { by: u.id, now: now() }); noShortage(d, j.entityId, itemsOf(j)) }
         if (j.status === 'posted' && j.createdBy !== u.id) ctx.notify(d, j.createdBy, { type: 'voucher', title: `Posted: ${j.number}`, body: `Approved by ${u.name}`, link: `/accounting/${j.entityId}/daybook` })
         return done(j.status, { target: { type: 'journal', id, label: label(j) }, entityId: j.entityId, summary: `${label(j)}: ${before} → ${j.status}`, before: { status: before }, after: { status: j.status } })
       })
@@ -87,6 +73,7 @@ export function accountingApi(ctx) {
         requirePerm(u, 'accounting.reverse', 'reverse posted vouchers')
         const j = getJ(d, id); guard(d, u, j.entityId)
         const r = L.reverseJournal(d.books, id, { by: u.id, now: now(), date, reason })
+        noShortage(d, j.entityId, itemsOf(j))
         return done(r.id, { target: { type: 'journal', id, label: label(j) }, entityId: j.entityId, summary: `${j.number} reversed by ${r.number} — ${reason}` })
       })
     },
@@ -137,60 +124,117 @@ export function accountingApi(ctx) {
         return done(true, { target: { type: 'account', id: a.id, label: a.name }, entityId: a.entityId, summary: `Credit terms for ${a.name}: ${before} → ${a.creditDays} days`, before: { creditDays: before }, after: { creditDays: a.creditDays } })
       })
     },
-    // Estimates, purchase orders and recurring-invoice templates live outside the ledger until converted.
-    saveDoc(actorId, entityId, input) {
+    // Estimates, orders, challans, requisitions and recurring templates. They never post to the ledger; confirmed
+    // goods receipts, dispatches and return challans move goods. `confirm` saves and finishes in one step.
+    saveDoc(actorId, entityId, input, { confirm = false } = {}) {
       return tx(actorId, input.id ? 'books.doc_edit' : 'books.doc_create', (d, u) => {
-        requirePerm(u, 'accounting.create', 'prepare estimates and orders')
+        requirePerm(u, 'accounting.create', 'prepare documents')
         guard(d, u, entityId)
-        if (!T.DOC_KINDS[input.kind]) fail('VALIDATION', 'Unknown document type')
-        const isJv = input.kind === 'recurring_jv'
-        const party = isJv ? { id: null, name: input.notes || 'Recurring journal' } : d.books.accounts.find((a) => a.id === input.partyId && a.entityId === entityId) || fail('VALIDATION', 'Choose the customer / vendor')
-        const lines = isJv ? [] : (input.lines || []).filter((l) => T.lineTaxable(l) > 0).map((l) => ({ itemId: l.itemId || '', desc: (l.desc || '').trim(), qty: Number(l.qty), rate: Math.round(Number(l.rate)), taxRate: Number(l.taxRate) || 0 }))
-        const jvLines = isJv ? (input.jvLines || []).filter((l) => l.accountId && (l.dr || l.cr)).map((l) => ({ accountId: l.accountId, dr: Math.round(Number(l.dr) || 0), cr: Math.round(Number(l.cr) || 0) })) : []
-        if (isJv) {
-          if (jvLines.length < 2) fail('VALIDATION', 'A journal needs at least two lines')
-          if (jvLines.some((l) => !d.books.accounts.some((a) => a.id === l.accountId && a.entityId === entityId))) fail('CROSS_ENTITY', 'All ledgers must belong to these books')
-          const s = jvLines.reduce((t, l) => ({ dr: t.dr + l.dr, cr: t.cr + l.cr }), { dr: 0, cr: 0 })
-          if (s.dr !== s.cr) fail('UNBALANCED', `Debits ₹${(s.dr / 100).toLocaleString('en-IN')} ≠ credits ₹${(s.cr / 100).toLocaleString('en-IN')}`)
-        } else if (!lines.length) fail('VALIDATION', 'Add at least one line with quantity and rate')
-        if (T.isRecurringKind(input.kind) && !T.FREQ[input.frequency]) fail('VALIDATION', 'Choose how often to run it')
+        const k = T.DOC_KINDS[input.kind] || fail('VALIDATION', 'Unknown document type')
+        const recurring = T.isRecurringKind(input.kind), isJv = input.kind === 'recurring_jv'
         d.books.docs ||= []
-        let doc = input.id ? d.books.docs.find((x) => x.id === input.id) : null
-        if (doc && !['draft', 'sent', 'active', 'paused'].includes(doc.status)) fail('IMMUTABLE', `A ${doc.status} document cannot be edited`)
-        const base = { partyId: party.id, date: input.date, validTill: input.validTill || '', notes: input.notes || '', lines, ...(isJv ? { jvLines, taxable: 0, tax: 0, total: jvLines.reduce((t, l) => t + l.dr, 0) } : T.docTotals(lines)) }
-        if (T.isRecurringKind(input.kind)) Object.assign(base, { frequency: input.frequency, nextDate: input.nextDate || input.date, endDate: input.endDate || '' })
+        let doc = input.id ? d.books.docs.find((x) => x.id === input.id && x.entityId === entityId) || fail('NOT_FOUND', 'Document not found') : null
+        if (doc && (doc.kind !== input.kind || !(recurring ? ['active', 'paused'] : ['draft', k.save]).includes(doc.status))) fail('IMMUTABLE', 'This document can no longer be edited')
+        const base = { date: input.date, validTill: input.validTill || '', notes: (input.notes || '').trim() }
+        let name
+        if (recurring) {
+          const party = isJv ? { id: null, name: input.notes || 'Recurring journal' } : d.books.accounts.find((a) => a.id === input.partyId && a.entityId === entityId) || fail('VALIDATION', 'Choose the customer')
+          const lines = isJv ? [] : (input.lines || []).filter((l) => T.lineTaxable(l) > 0).map((l) => ({ itemId: l.itemId || '', desc: (l.desc || '').trim(), qty: Number(l.qty), rate: Math.round(Number(l.rate)), taxRate: Number(l.taxRate) || 0 }))
+          const jvLines = isJv ? (input.jvLines || []).filter((l) => l.accountId && (l.dr || l.cr)).map((l) => ({ accountId: l.accountId, dr: Math.round(Number(l.dr) || 0), cr: Math.round(Number(l.cr) || 0) })) : []
+          if (isJv) {
+            if (jvLines.length < 2) fail('VALIDATION', 'A journal needs at least two lines')
+            if (jvLines.some((l) => !d.books.accounts.some((a) => a.id === l.accountId && a.entityId === entityId))) fail('CROSS_ENTITY', 'All ledgers must belong to these books')
+            const t = L.sumLines(jvLines)
+            if (t.dr !== t.cr) fail('UNBALANCED', `Debits ₹${(t.dr / 100).toLocaleString('en-IN')} ≠ credits ₹${(t.cr / 100).toLocaleString('en-IN')}`)
+          } else if (!lines.length) fail('VALIDATION', 'Add at least one line with quantity and rate')
+          if (!T.FREQ[input.frequency]) fail('VALIDATION', 'Choose how often to run it')
+          const total = jvLines.reduce((t, l) => t + l.dr, 0)
+          Object.assign(base, { partyId: party.id, lines, ...(isJv ? { jvLines, taxable: 0, tax: 0, total } : T.docTotals(lines)), frequency: input.frequency, nextDate: input.nextDate || input.date, endDate: input.endDate || '' })
+          name = party.name
+        } else {
+          const except = doc?.id || null
+          const problems = E.docProblems(d.books, entityId, input.kind, input, { except })
+          if (problems.length) fail('VALIDATION', problems[0], problems)
+          if (k.goods) needStock(d, entityId)
+          if (doc && E.madeFrom(doc.id, E.taken(d.books, entityId)).length) fail('IMMUTABLE', 'Another document was made from this one, so it cannot be edited')
+          if (doc?.status !== 'draft' && doc && k.goods) openDate(d, entityId, doc.date)
+          if (k.goods || !L.fyFor(d.books, entityId, input.date)) openDate(d, entityId, input.date)
+          const known = (list, id) => !id || (list || []).some((x) => x.id === id && x.entityId === entityId)
+          if (!known(d.books.agents, input.agentId)) fail('VALIDATION', 'Unknown agent')
+          if (input.placeId && input.placeId !== `${entityId}:main` && !known(d.books.locations, input.placeId)) fail('VALIDATION', 'Unknown location')
+          const inclusive = !!input.inclusive
+          const lines = E.docLines(d.books, entityId, input.kind, input, { except })
+          Object.assign(base, { partyId: k.noParty ? null : input.partyId, lines, ...T.docTotals(lines, { inclusive }) })
+          const extra = { inclusive, agentId: input.agentId, placeId: input.placeId === `${entityId}:main` ? '' : input.placeId, refNo: (input.refNo || '').trim(), refDate: input.refDate, neededBy: input.neededBy, shipTo: (input.shipTo || '').trim(), vehicle: (input.vehicle || '').trim(), reason: input.reason, requestedBy: (input.requestedBy || '').trim() }
+          for (const [key, v] of Object.entries(extra)) if (v) base[key] = v; else if (doc) delete doc[key]
+          name = k.noParty ? base.requestedBy || 'stock' : d.books.accounts.find((a) => a.id === input.partyId).name
+        }
+        const items = doc ? doc.lines.map((l) => l.itemId) : []
         if (doc) Object.assign(doc, base, { updatedAt: now(), updatedBy: u.id })
-        else { doc = { id: uid('doc'), entityId, kind: input.kind, number: T.nextDocNumber(d.books, entityId, input.kind, input.date), status: T.isRecurringKind(input.kind) ? 'active' : 'draft', createdBy: u.id, createdAt: now(), runs: [], ...base }; d.books.docs.unshift(doc) }
-        return done(doc.id, { target: { type: 'doc', id: doc.id, label: doc.number }, entityId, summary: `${T.DOC_KINDS[doc.kind].label} ${doc.number} ${input.id ? 'updated' : 'created'} for ${party.name} — ₹${(doc.total / 100).toLocaleString('en-IN')}` })
+        else { doc = { id: uid('doc'), entityId, kind: input.kind, number: T.nextDocNumber(d.books, entityId, input.kind, input.date), status: recurring ? 'active' : 'draft', createdBy: u.id, createdAt: now(), runs: [], ...base }; d.books.docs.unshift(doc) }
+        if (confirm && !recurring && doc.status === 'draft') this._finish(d, u, doc)
+        if (k.goods) noShortage(d, entityId, [...new Set([...items, ...doc.lines.map((l) => l.itemId)])].filter(Boolean))
+        return done(doc.id, { target: { type: 'doc', id: doc.id, label: doc.number }, entityId, summary: `${k.label} ${doc.number} ${input.id ? 'updated' : 'created'} for ${name}${doc.total ? ` — ₹${(doc.total / 100).toLocaleString('en-IN')}` : ''}` })
       })
     },
-    setDocStatus(actorId, docId, status) {
+    // Draft → the kind's finished status. Goods move from here for receipts, dispatches and return challans.
+    _finish(d, u, doc) {
+      const k = T.DOC_KINDS[doc.kind]
+      if (k.goods) { openDate(d, doc.entityId, doc.date); doc.confirmedAt = now() }
+      doc.status = k.save
+      if (doc.status === 'submitted') { doc.submittedBy = u.id; tellChecker(d, u, doc.entityId, { title: 'Purchase requisition to approve', body: `${doc.number} by ${u.name}`, link: `/accounting/${doc.entityId}/requisitions?open=${doc.id}` }) }
+    },
+    setDocStatus(actorId, docId, status, reason = '') {
       return tx(actorId, 'books.doc_status', (d, u) => {
         requirePerm(u, 'accounting.create', 'update documents')
         const doc = (d.books.docs || []).find((x) => x.id === docId) || fail('NOT_FOUND', 'Document not found')
         guard(d, u, doc.entityId)
-        const allowed = T.isRecurringKind(doc.kind) ? { active: ['paused', 'closed'], paused: ['active', 'closed'] } : { draft: ['sent', 'declined'], sent: ['accepted', 'declined', 'expired'], accepted: ['declined'] }
-        if (!allowed[doc.status]?.includes(status)) fail('INVALID_TRANSITION', `Cannot move a ${doc.status} document to ${status}`)
-        const from = doc.status; doc.status = status; doc.updatedAt = now()
-        return done(status, { target: { type: 'doc', id: doc.id, label: doc.number }, entityId: doc.entityId, summary: `${T.DOC_KINDS[doc.kind].label} ${doc.number}: ${from} → ${status}`, before: { status: from }, after: { status } })
+        const k = T.DOC_KINDS[doc.kind], from = doc.status
+        if (!k.steps[from]?.includes(status)) fail('INVALID_TRANSITION', `Cannot move a ${from} document to ${status}`)
+        if (doc.kind === 'preq' && ['approved', 'rejected'].includes(status)) {
+          requirePerm(u, 'accounting.approve', 'approve requisitions')
+          const own = [doc.createdBy, doc.submittedBy, doc.updatedBy].includes(u.id)
+          if (own && !can(u, 'accounting.post_direct')) fail('MAKER_CHECKER', 'The person who prepared a requisition cannot approve or reject it')
+          doc.decidedBy = u.id; doc.decidedAt = now(); doc.selfApproved = own && status === 'approved'
+          ctx.notify(d, doc.createdBy, { type: 'voucher', title: `${doc.number} ${status}`, body: reason || `By ${u.name}`, link: `/accounting/${doc.entityId}/requisitions?open=${doc.id}` })
+        }
+        if (['cancelled', 'rejected'].includes(status) && from !== 'draft' && !reason.trim()) fail('VALIDATION', 'Give the reason')
+        if (status === 'cancelled') {
+          if (E.madeFrom(doc.id, E.taken(d.books, doc.entityId)).length) fail('CONFLICT', 'Another document was made from this one. Cancel that first')
+          if (k.goods && from === 'confirmed') openDate(d, doc.entityId, doc.date)
+        }
+        if (status === k.save && from === 'draft') this._finish(d, u, doc); else doc.status = status
+        if (reason.trim()) doc.statusReason = reason.trim()
+        doc.updatedAt = now()
+        if (k.goods) noShortage(d, doc.entityId, [...new Set(doc.lines.map((l) => l.itemId))])
+        return done(status, { target: { type: 'doc', id: doc.id, label: doc.number }, entityId: doc.entityId, summary: `${k.label} ${doc.number}: ${from} → ${status}${reason.trim() ? ` (${reason.trim()})` : ''}`, before: { status: from }, after: { status } })
       })
     },
-    // Estimate → sales invoice draft / PO → purchase bill draft. The draft still goes through maker-checker.
-    convertDoc(actorId, docId, { date, invoiceNo } = {}) {
+    // Makes an invoice or bill from everything still open on a document. It still goes through maker-checker.
+    convertDoc(actorId, docId, { date, invoiceNo, action = 'draft' } = {}) {
       return tx(actorId, 'books.doc_convert', (d, u) => {
         requirePerm(u, 'accounting.create', 'convert documents')
         const doc = (d.books.docs || []).find((x) => x.id === docId) || fail('NOT_FOUND', 'Document not found')
         guard(d, u, doc.entityId)
-        if (T.isRecurringKind(doc.kind)) fail('VALIDATION', 'Recurring templates generate entries on their schedule')
-        if (!['sent', 'accepted', 'draft'].includes(doc.status)) fail('INVALID_TRANSITION', `A ${doc.status} document cannot be converted`)
-        const type = T.DOC_KINDS[doc.kind].posts
-        if (doc.kind === 'po' && !invoiceNo) fail('VALIDATION', 'Enter the vendor’s bill number')
-        const form = T.docToVoucherForm(d.books, doc, { date: date || doc.date, invoiceNo })
-        const j = L.createJournal(d.books, buildVoucher(d.books, type, { ...form, entityId: doc.entityId }), { by: u.id, now: now() })
-        j.meta = { ...j.meta, fromDoc: doc.id }
-        doc.status = 'converted'; doc.convertedJournalId = j.id; doc.convertedAt = now()
-        return done({ journalId: j.id }, { target: { type: 'doc', id: doc.id, label: doc.number }, entityId: doc.entityId, summary: `${T.DOC_KINDS[doc.kind].label} ${doc.number} converted to a draft ${L.VTYPES[type].label.toLowerCase()} voucher` })
+        const j = this._convert(d, u, doc, { date, invoiceNo, action })
+        return done({ journalId: j.id, status: j.status }, { target: { type: 'doc', id: doc.id, label: doc.number }, entityId: doc.entityId, summary: `${T.DOC_KINDS[doc.kind].label} ${doc.number} converted to a ${L.VTYPES[j.type].label.toLowerCase()} voucher, ${doneWord(j, action)}` })
       })
+    },
+    _convert(d, u, doc, { date, invoiceNo, action }) {
+      const k = T.DOC_KINDS[doc.kind]
+      const kind = { sales: 'invoice', purchase: 'bill' }[k.posts]
+      if (!kind || T.isRecurringKind(doc.kind)) fail('VALIDATION', 'This document cannot be turned into an invoice or bill')
+      if (!k.ready.includes(doc.status)) fail('INVALID_TRANSITION', `A ${doc.status} document cannot be converted`)
+      const source = E.findSource(d.books, doc.id)
+      const lines = E.openLines(source, E.taken(d.books, doc.entityId)).filter((l) => l.open > 0)
+      if (!lines.length) fail('INVALID_TRANSITION', `${doc.number} is already used in full, so it cannot be converted again`)
+      const day = date || ctx.today()
+      if (kind === 'bill' && !(invoiceNo || '').trim()) fail('VALIDATION', 'Enter the vendor’s bill number')
+      const form = { partyId: doc.partyId, date: day, refDate: day, invoiceNo: invoiceNo || E.nextBillNo(d.books, doc.entityId, kind, day), gstType: 'regular', itc: true, inclusive: !!doc.inclusive, roundOff: true, agentId: doc.agentId || '', placeId: doc.placeId || '', shipTo: doc.shipTo || '', remarks: '', lines: lines.map((l) => E.pulledLine(source, l)) }
+      const { errors } = E.billProblems(d.books, doc.entityId, kind, form)
+      if (errors.length) fail('VALIDATION', `${doc.number}: ${errors[0]}`, errors)
+      const { type, form: f } = E.billInput(d.books, doc.entityId, kind, form)
+      return enterVoucher(d, u, doc.entityId, buildVoucher(d.books, type, { ...f, entityId: doc.entityId }), { action, confirmDuplicate: true })
     },
     // Scheduled job: create draft invoices for recurring templates that are due (idempotent per run date).
     runRecurring(actorId, entityId) {
@@ -210,42 +254,6 @@ export function accountingApi(ctx) {
           if (tpl.endDate && tpl.nextDate > tpl.endDate && tpl.status === 'active') tpl.status = 'closed'
         }
         return done(created, { entityId, summary: `Recurring entries: ${created} draft voucher(s) created for review` })
-      })
-    },
-    createItem(actorId, entityId, { name, unit = 'Nos', hsn = '', rate = 18, price = 0, cost = 0 }) {
-      return tx(actorId, 'books.item', (d, u) => {
-        requirePerm(u, 'accounting.create', 'create items')
-        guard(d, u, entityId)
-        const st = d.books.settings[entityId]
-        if (!st.inventory) fail('VALIDATION', 'Inventory is not enabled for these books')
-        if (!name?.trim()) fail('VALIDATION', 'Item name is required')
-        if (hsn && !/^\d{4,8}$/.test(hsn)) fail('VALIDATION', 'HSN/SAC must be 4–8 digits')
-        if (d.books.items.some((i) => i.entityId === entityId && i.name.toLowerCase() === name.trim().toLowerCase())) fail('DUPLICATE', 'An item with this name already exists')
-        const it = { id: `${entityId}:${uid('it').slice(2)}`, code: '', entityId, name: name.trim(), unit, hsn, rate: Number(rate), cost: Math.round(cost), price: Math.round(price), opening: { date: st.fys[0].start, qty: 0, value: 0 } }
-        d.books.items.push(it)
-        return done(it.id, { target: { type: 'item', id: it.id, label: it.name }, entityId, summary: `Item created: ${it.name} (HSN ${hsn || '—'}, GST ${rate}%)` })
-      })
-    },
-    // Physical verification difference — quantity-only, valued at weighted average in closing stock.
-    stockAdjust(actorId, entityId, { itemId, date, qty, reason }) {
-      return tx(actorId, 'books.stock_adjust', (d, u) => {
-        requirePerm(u, 'accounting.create', 'adjust stock')
-        guard(d, u, entityId)
-        const st = d.books.settings[entityId]
-        const it = d.books.items.find((i) => i.id === itemId && i.entityId === entityId) || fail('NOT_FOUND', 'Item not found')
-        const q = Number(qty)
-        if (!q || !Number.isFinite(q)) fail('VALIDATION', 'Enter the quantity difference (+ excess, − shortage)')
-        if (!reason?.trim()) fail('VALIDATION', 'Give the reason (e.g. physical count, damage, sample)')
-        const fy = L.fyFor(d.books, entityId, date) || fail('VALIDATION', 'Date is outside the books’ financial years')
-        if (fy.status === 'closed' || (st.lockedUpTo && date <= st.lockedUpTo)) fail('LOCKED_PERIOD', 'That period is locked')
-        const onHand = L.stockOnHand(d.books, entityId, itemId, date)
-        if (q < 0 && onHand + q < 0) fail('VALIDATION', `Only ${onHand} ${it.unit} on hand on that date`)
-        d.books.stockAdj ||= []
-        d.books.docCounters ||= {}
-        const k = `${entityId}|adj`; d.books.docCounters[k] = (d.books.docCounters[k] || 0) + 1
-        const a = { id: uid('adj'), number: `ADJ/${String(d.books.docCounters[k]).padStart(3, '0')}`, entityId, itemId, date, qty: q, reason: reason.trim(), by: u.id, at: now() }
-        d.books.stockAdj.push(a)
-        return done(a.id, { target: { type: 'item', id: it.id, label: it.name }, entityId, summary: `Stock adjustment ${a.number}: ${it.name} ${q > 0 ? '+' : ''}${q} ${it.unit} — ${a.reason}`, before: { qty: onHand }, after: { qty: onHand + q } })
       })
     },
     // ── Fixed assets: register items, rates, depreciation shortfall as a draft journal ──

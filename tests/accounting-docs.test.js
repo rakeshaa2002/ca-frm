@@ -71,18 +71,23 @@ describe('Estimates, purchase orders and recurring invoices', () => {
 })
 
 describe('Inventory', () => {
-  test('stock adjustment changes closing stock at weighted average and the balance sheet still balances', () => {
-    const before = L.stockSummary(books(), 'e_sharma', { to: today }).rows.find((r) => r.item.code === 'oil')
-    as('u_sandeep').accounting.stockAdjust('e_sharma', { itemId: before.item.id, date: today, qty: -3, reason: 'Physical count' })
-    const after = L.stockSummary(books(), 'e_sharma', { to: today }).rows.find((r) => r.item.code === 'oil')
+  test('a stock adjustment needs a second person, then changes closing stock at weighted average; the balance sheet still balances', () => {
+    const before = L.stockSummary(books(), 'e_sharma', { to: today }).rows.find((r) => r.item.id === 'e_sharma:it_oil')
+    const line = (qty) => ({ date: today, reason: 'Physical count', lines: [{ itemId: before.item.id, qty }] })
+    assert.throws(() => as('u_sandeep').stock.saveStockDoc('e_sharma', 'adjust', line(-3), { action: 'post' }), /checker/)
+    const doc = as('u_sandeep').stock.saveStockDoc('e_sharma', 'adjust', line(-3), { action: 'submit' })
+    assert.equal(L.stockOnHand(books(), 'e_sharma', before.item.id, today), before.qty)
+    assert.throws(() => as('u_sandeep').stock.approveStockDoc(doc.id), /cannot approve/)
+    as('u_prakash').stock.approveStockDoc(doc.id)
+    const after = L.stockSummary(books(), 'e_sharma', { to: today }).rows.find((r) => r.item.id === 'e_sharma:it_oil')
     assert.equal(after.qty, before.qty - 3)
     assert.ok(Math.abs(before.value - after.value - 3 * before.avgCost) <= 3)
     assert.equal(L.balanceSheet(books(), 'e_sharma', { to: today }).balanced, true)
-    assert.throws(() => as('u_sandeep').accounting.stockAdjust('e_sharma', { itemId: before.item.id, date: today, qty: -(after.qty + 1), reason: 'x' }), /on hand/)
-    assert.throws(() => as('u_anitha').accounting.stockAdjust('e_sharma', { itemId: before.item.id, date: today, qty: 1, reason: 'x' }), /cannot/)
+    assert.throws(() => as('u_sandeep').stock.saveStockDoc('e_sharma', 'adjust', line(-(after.qty + 1)), { action: 'submit' }), /Not enough stock/)
+    assert.throws(() => as('u_anitha').stock.saveStockDoc('e_sharma', 'adjust', line(1), { action: 'submit' }), /cannot/)
   })
-  test('reversing a purchase removes the stock it brought in', () => {
-    const p = books().journals.filter((j) => j.entityId === 'e_sharma' && j.type === 'purchase' && j.status === 'posted' && j.meta?.items?.length).at(-1)
+  test('reversing a purchase removes the stock it brought in (goods from a receipt note stay: see erp.test.js)', () => {
+    const p = books().journals.filter((j) => j.entityId === 'e_sharma' && j.type === 'purchase' && j.status === 'posted' && j.meta?.items?.length && !j.meta.items.some((i) => i.grnQty)).at(-1)
     const it = p.meta.items[0]
     const q0 = L.stockOnHand(books(), 'e_sharma', it.itemId, today)
     as('u_rajiv').accounting.reverse(p.id, { date: today, reason: 'Wrong vendor' })

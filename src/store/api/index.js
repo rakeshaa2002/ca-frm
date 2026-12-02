@@ -14,6 +14,9 @@ import { auditApi } from './audit.js'
 import { taxApi } from './tax.js'
 import { hrApi } from './hr.js'
 import { practiceApi } from './practice.js'
+import { erpApi } from './erp.js'
+import { stockApi } from './stock.js'
+import { financeApi } from './finance.js'
 
 export function createApi(store, opts = {}) {
   const ctx = makeCtx(store, opts)
@@ -23,7 +26,7 @@ export function createApi(store, opts = {}) {
   return {
     ctx,
     leads: leadsApi(ctx), work: workApi(ctx), docs: docsApi(ctx), clients: clientsApi(ctx),
-    accounting: accountingApi(ctx), billing: billingApi(ctx), people: peopleApi(ctx), audit: auditApi(ctx), tax: taxApi(ctx), hr: hrApi(ctx), practice: practiceApi(ctx),
+    accounting: accountingApi(ctx), erp: erpApi(ctx), stock: stockApi(ctx), finance: financeApi(ctx), billing: billingApi(ctx), people: peopleApi(ctx), audit: auditApi(ctx), tax: taxApi(ctx), hr: hrApi(ctx), practice: practiceApi(ctx),
     admin, session: admin.session, notifications: admin.notifications, portal: admin.portal,
   }
 }

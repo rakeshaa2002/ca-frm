@@ -11,7 +11,7 @@ import { tdsRegister } from '../../domain/trade.js'
 import { tdsSection } from '../../domain/gst.js'
 import { inrP, inrShort } from '../../lib/format.js'
 import { fmtShort, fmtMonth, fmtMonthShort } from '../../lib/dates.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { VoucherDrawer } from './DayBook.jsx'
 
 export default function Tds() {

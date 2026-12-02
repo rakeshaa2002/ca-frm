@@ -6,7 +6,7 @@ import { reconcile2b, R2B } from '../../domain/gst2b.js'
 import { amtP, inrP } from '../../lib/format.js'
 import { fmtMonth, fyMonths, monthEnd, fmtShort } from '../../lib/dates.js'
 import { toCsv, download } from '../../lib/csv.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 
 export default function GstView() {
   const { eid, fy, books, asOf } = useBooks()

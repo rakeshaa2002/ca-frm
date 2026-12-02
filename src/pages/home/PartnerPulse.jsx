@@ -8,7 +8,7 @@ import { Bar } from '../../components/viz.jsx'
 import { ACTION_KIND, ActionList } from './ActionCentre.jsx'
 import { inrShort, pct } from '../../lib/format.js'
 
-export const Head = ({ icon: I, children }) => <span className="row gap-s"><I size={15} />{children}</span>
+export const Head = ({ icon: I, tone = 'indigo', children }) => <span className="row gap-s"><span className={`head-ic hi-${tone}`}><I size={14} /></span>{children}</span>
 // traffic-light verdict with the reason in plain words
 const LEVEL = { act: ['bad', 'Act now'], watch: ['warn', 'Watch'], good: ['ok', 'On track'] }
 export const Verdict = ({ level, why }) => <div className="row" style={{ gap: 6, margin: '2px 0 8px' }}><Chip tone={LEVEL[level][0]} dot>{LEVEL[level][1]}</Chip><span className="tiny muted">{why}</span></div>
@@ -27,7 +27,7 @@ export function ClientsBox({ mv, current, tools }) {
   const nav = useNavigate()
   const fyq = current ? '' : `&fy=${mv.fy.id}`
   return (
-    <Tile title={<Head icon={Building2}>Active clients</Head>} tools={tools} action={<span className="tiny faint">{mv.fy.label}</span>}>
+    <Tile className="tile-t-emerald" title={<Head icon={Building2} tone="emerald">Active clients</Head>} tools={tools} action={<span className="tiny faint">{mv.fy.label}</span>}>
       <Verdict level={mv.net < 0 ? 'watch' : 'good'} why={mv.net < 0 ? 'More clients left than joined' : mv.left.length ? `Growing, but ${mv.left.length} left` : 'Growing'} />
       <div className="row" style={{ alignItems: 'baseline', gap: 10 }}><Big label="Active clients" onClick={() => nav(`/clients?show=active${fyq}`)}>{mv.active.length}</Big><Chip tone={mv.net >= 0 ? 'ok' : 'bad'}>{mv.net >= 0 ? '+' : ''}{mv.net} net</Chip></div>
       <div className="row mt-s" style={{ gap: 8 }}>
@@ -47,7 +47,7 @@ export function FilingsBox({ f, tools }) {
   const share = f.total ? f.done / f.total : 0
   const go = (q) => nav(`/compliance?fy=${f.fy.id}${q ? `&${q}` : ''}`)
   return (
-    <Tile title={<Head icon={FileCheck2}>Total filings</Head>} tools={tools} action={<span className="tiny faint">{f.fy.label}</span>}>
+    <Tile className="tile-t-blue" title={<Head icon={FileCheck2} tone="blue">Total filings</Head>} tools={tools} action={<span className="tiny faint">{f.fy.label}</span>}>
       <Verdict level={f.overdue ? 'act' : f.next7 ? 'watch' : 'good'} why={f.overdue ? `${f.overdue} are past due date` : f.total ? `${f.next7} due in 7 days` : 'No filings in this year'} />
       <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><Big label="Total filings" onClick={() => go('status=all')}>{f.total}</Big><span className="small muted">{pct(share)} filed</span></div>
       <Bar value={share} tone="ok" height={9} />
@@ -68,7 +68,7 @@ export function ApprovalsBox({ actions, tools }) {
   const high = actions.filter((a) => a.urgency >= 3)
   const kinds = Object.entries(actions.reduce((m, a) => { m[a.kind] = (m[a.kind] || 0) + 1; return m }, {})).sort((a, b) => b[1] - a[1])
   return (
-    <Tile title={<Head icon={ClipboardCheck}>Approvals pending</Head>} tools={tools} action={<span className="tiny faint">now</span>}>
+    <Tile className="tile-t-amber" title={<Head icon={ClipboardCheck} tone="amber">Approvals pending</Head>} tools={tools} action={<span className="tiny faint">now</span>}>
       <Verdict level={high.length ? 'act' : actions.length ? 'watch' : 'good'} why={high.length ? `${high.length} high priority` : actions.length ? 'Nothing urgent' : 'All clear'} />
       <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><Big label="Approvals pending" onClick={() => setOpen(true)}>{actions.length}</Big><span className="small muted">waiting on you</span></div>
       <div className="row mt-s" style={{ gap: 8 }}>

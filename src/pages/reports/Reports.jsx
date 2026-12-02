@@ -161,7 +161,7 @@ export default function Reports() {
       <PageHeader title="Reports" subtitle="Every number links back to the records behind it. Windows and assumptions are shown with each report."
         actions={['overview', 'productivity', 'profitability'].includes(r) && <Seg value={days} onChange={setDays} options={[[28, '4 weeks'], [42, '6 weeks']]} />} />
       <Tabs value={r} onChange={(k) => setSp({ r: k })} tabs={tabs.map(([k, l]) => [k, l])} />
-      <V days={days} />
+      <div className="page-enter" key={r}><V days={days} /></div>
     </>
   )
 }

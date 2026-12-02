@@ -67,6 +67,7 @@ export default function Billing() {
     <>
       <PageHeader title="Billing" subtitle="The firm’s own invoices and collections — posted to the firm’s books, never a client’s." actions={<>{can(user, 'extrawork.log') && <Button icon={FilePlus2} onClick={() => setLog(true)}>Log extra work</Button>}{manage && <Button variant="primary" icon={Plus} onClick={() => setCreating({})}>New invoice</Button>}</>} />
       <Tabs value={tab} onChange={setTab} tabs={[['invoices', 'Invoices & payments'], ['receivables', 'Receivables'], ['extra', 'Extra work', extras.filter((x) => !['invoiced', 'rejected', 'in_scope'].includes(x.status)).length], ['leakage', 'Revenue leakage'], ['scope', 'Engagements & scope']].filter(([k]) => TABS.includes(k))} />
+      <div className="page-enter" key={tab}>
       {tab === 'invoices' && <Invoices manage={manage} onPay={setPaying} onVoid={setVoiding} />}
       {tab === 'receivables' && (
         <div className="col gap-l">
@@ -97,6 +98,7 @@ export default function Billing() {
         <Tile pad={false}><table className="table dense"><thead><tr><th>Client</th><th>Engagement</th><th>Frequency</th><th className="amt">Fee</th><th>Billing terms</th><th>SLA</th><th>Team</th></tr></thead>
           <tbody>{db.engagements.map((g) => <tr key={g.id} className="click" onClick={() => nav(`/clients/${g.entityId}`)}><td className="small">{entityName(db, g.entityId)}</td><td className="small"><b>{g.name}</b><div className="tiny faint">{g.scope?.join(' · ')}</div></td><td className="small">{g.frequency}</td><td className="amt">{inr(g.fee)}</td><td className="small">{g.billingTerms}</td><td className="tiny muted">{g.sla}</td><td className="tiny">{userName(db, g.team?.preparer)}</td></tr>)}</tbody></table></Tile>
       )}
+      </div>
       {creating && <NewInvoice preset={creating} onClose={() => setCreating(null)} />}
       {paying && <PaymentModal inv={paying} onClose={() => setPaying(null)} />}
       {clientOk && <ClientApproval x={clientOk} onClose={() => setClientOk(null)} />}

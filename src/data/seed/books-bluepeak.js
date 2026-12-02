@@ -2,7 +2,7 @@
 // IGST by place of supply), zero-rated exports under LUT, customers deduct 10% TDS, payroll JVs,
 // RCM on legal fees, a capital purchase and quarterly depreciation.
 import { rng } from '../../lib/rng.js'
-import { addDays, diffDays, monthEnd, monthKey, isSunday, fyMonths, addMonths, monthStart } from '../../lib/dates.js'
+import { addDays, diffDays, maxIso, monthEnd, monthKey, isSunday, fyMonths, addMonths, monthStart } from '../../lib/dates.js'
 import { closeYear, createJournal, submitJournal } from '../../domain/ledger.js'
 import { buildSales, buildPurchase, buildPayment, buildReceipt } from '../../domain/gst.js'
 import { P, acc, party, commonAccounts, setupBooks, makePoster, line, gstSettlement, tdsDeposit, lastWorkday } from './books-common.js'
@@ -105,7 +105,7 @@ export function seedBluepeak(db, { prevFy, curFy, today }) {
     if (i === 5) { const d = `${mk}-16` < yesterday ? `${mk}-16` : null; if (d) pay(isSunday(d) ? addDays(d, 1) : d, 'design', P(45000), { narration: 'Design consultancy — Ritu Kapoor Design Studio (UI revamp)' }) }
   })
   const now = Date.now()
-  const sub = createJournal(books, buildPurchase(books, { entityId: EID, partyId: A('s2'), date: addDays(today, -2), invoiceNo: `CF-${monthKey(today).replace('-', '')}-77`, lines: [{ accountId: A('saas'), taxable: P(38000), rate: 18 }], narration: 'Additional seats — design tool' }), { by: 'u_sandeep', now: now - 30 * 3600000 })
+  const sub = createJournal(books, buildPurchase(books, { entityId: EID, partyId: A('s2'), date: maxIso(addDays(today, -2), curFy.start), invoiceNo: `CF-${monthKey(today).replace('-', '')}-77`, lines: [{ accountId: A('saas'), taxable: P(38000), rate: 18 }], narration: 'Additional seats — design tool' }), { by: 'u_sandeep', now: now - 30 * 3600000 })
   submitJournal(books, sub.id, { by: 'u_sandeep', now: now - 29 * 3600000 }); sub.history = []
   const h1 = `${curFy.startYear}-09-30`
   if (diffDays(today, h1) > 20) books.settings[EID].lockedUpTo = h1

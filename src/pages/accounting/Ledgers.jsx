@@ -6,7 +6,7 @@ import * as L from '../../domain/ledger.js'
 import { amtP, drcr } from '../../lib/format.js'
 import { fmtDate } from '../../lib/dates.js'
 import { toCsv, download } from '../../lib/csv.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { VoucherDrawer } from './DayBook.jsx'
 
 export default function Ledgers() {

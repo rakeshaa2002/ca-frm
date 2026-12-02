@@ -8,7 +8,7 @@ import { can } from '../../domain/rbac.js'
 import { isGstin } from '../../lib/validate.js'
 import { amtP, inrP } from '../../lib/format.js'
 import { fmtDate, fmtDateTime, monthEnd, addMonths } from '../../lib/dates.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 
 export default function Close() {
   const { eid, st, fy, books, asOf, today, db } = useBooks()

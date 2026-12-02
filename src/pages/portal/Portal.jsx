@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useDb, api, useToast } from '../../store/hooks.js'
 import { bindActor } from '../../store/api/index.js'
-import { Avatar, Button, Chip, Empty, IconButton, Modal, PageHeader, Seg, Tile } from '../../components/ui.jsx'
+import { Avatar, Button, Chip, Empty, HeroKpi, IconButton, Modal, PageHeader, Seg, Tile } from '../../components/ui.jsx'
 import { Ring } from '../../components/viz.jsx'
 import CaLogo from '../../components/CaLogo.jsx'
 import { CallsProvider } from '../../app/Calls.jsx'
@@ -303,13 +303,14 @@ export default function Portal() {
   }
 
   const NAV = [
-    { key: 'home', label: 'Dashboard', icon: LayoutDashboard },
-    { key: 'upload', label: 'Documents', icon: FolderOpen, count: open.length, hot: open.length > 0 },
-    { key: 'approve', label: 'Approvals', icon: ShieldCheck, count: approveCount, hot: approveCount > 0 },
-    { key: 'filings', label: 'Filings & Work', icon: CalendarClock, count: openWork.length },
-    { key: 'pay', label: 'Billing', icon: Receipt, count: due.length, hot: due.length > 0 },
-    { key: 'messages', label: 'Messages & Queries', icon: MessagesSquare, count: pendingQueries + newMsgs, hot: pendingQueries + newMsgs > 0 },
+    { key: 'home', label: 'Dashboard', icon: LayoutDashboard, color: '#818cf8' },
+    { key: 'upload', label: 'Documents', icon: FolderOpen, color: '#fb923c', count: open.length, hot: open.length > 0 },
+    { key: 'approve', label: 'Approvals', icon: ShieldCheck, color: '#34d399', count: approveCount, hot: approveCount > 0 },
+    { key: 'filings', label: 'Filings & Work', icon: CalendarClock, color: '#c084fc', count: openWork.length },
+    { key: 'pay', label: 'Billing', icon: Receipt, color: '#4ade80', count: due.length, hot: due.length > 0 },
+    { key: 'messages', label: 'Messages & Queries', icon: MessagesSquare, color: '#60a5fa', count: pendingQueries + newMsgs, hot: pendingQueries + newMsgs > 0 },
   ]
+  const curNav = NAV.find((n) => n.key === tab) || NAV[0]
 
   const filteredFilings = tasks.filter((t) => {
     if (filingFilter === 'action') return t.status === 'waiting_client' || t.clientApproval === 'pending'
@@ -336,7 +337,7 @@ export default function Portal() {
         </div>
         <nav className="nav" aria-label="Client portal navigation">
           {NAV.map((n) => (
-            <button key={n.key} type="button" className={tab === n.key ? 'active' : ''} title={n.label} onClick={() => setTab(n.key)}>
+            <button key={n.key} type="button" className={tab === n.key ? 'active' : ''} title={n.label} style={{ '--nav-color': n.color }} onClick={() => setTab(n.key)}>
               <n.icon size={18} />
               <span>{n.label}</span>
               {n.count ? <span className={`count ${n.hot ? 'hot' : ''}`}>{n.count}</span> : null}
@@ -354,11 +355,15 @@ export default function Portal() {
           <div className="powered">Powered by {db.firm.poweredBy || 'Arquette Digital'}</div>
         </div>
       </aside>
+      {mobileOpen && <div className="side-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />}
 
       <div className="main">
         <header className="top">
           <IconButton icon={Menu} label="Menu" className="mobile-only" onClick={() => setMobileOpen((o) => !o)} />
           <IconButton icon={collapsed ? PanelLeft : PanelLeftClose} label="Collapse sidebar" className="desktop-only" onClick={() => setCollapsed((c) => !c)} />
+          <nav className="crumb desktop-only" aria-label="Breadcrumb">
+            <span>Portal</span><span>/</span><strong>{curNav.label}</strong>
+          </nav>
           <div className="row gap-s" style={{ minWidth: 0 }}>
             <Building2 size={15} className="faint" />
             <span className="bold small ellipsis">{entity.legalName}</span>
@@ -376,8 +381,10 @@ export default function Portal() {
             {tab === 'home' && (
               <>
                 <PageHeader
+                  eyebrow="CLIENT PORTAL"
                   title={`Good day, ${firstName(user.name)}`}
                   subtitle={`${entity.legalName} — documents, return approvals, filings and billing with ${db.firm.name}.`}
+                  live
                   actions={
                     <div className="row wrap">
                       {open.length > 0 && <Button variant="primary" icon={Upload} onClick={() => setTab('upload')}>Upload documents ({open.length})</Button>}
@@ -387,31 +394,15 @@ export default function Portal() {
                 />
 
                 <div className="grid g4 mb">
-                  <Tile onClick={() => setTab('upload')}>
-                    <div className="row sb"><span className="small muted">Documents needed</span><FolderOpen size={15} className="faint" /></div>
-                    <div className="big-num" style={{ color: open.length ? 'var(--warn)' : undefined }}>{open.length}</div>
-                    <div className="tiny faint">{open.length ? 'Requested by your CA' : 'All requested files uploaded'}</div>
-                  </Tile>
-                  <Tile onClick={() => setTab('approve')}>
-                    <div className="row sb"><span className="small muted">To approve</span><ShieldCheck size={15} className="faint" /></div>
-                    <div className="big-num" style={{ color: approveCount ? 'var(--accent)' : undefined }}>{approveCount}</div>
-                    <div className="tiny faint">{approveCount ? 'OTP or fee confirmation pending' : 'Nothing awaiting sign-off'}</div>
-                  </Tile>
-                  <Tile onClick={() => setTab('pay')}>
-                    <div className="row sb"><span className="small muted">Invoices due</span><Receipt size={15} className="faint" /></div>
-                    <div className="big-num" style={{ color: due.length ? 'var(--bad)' : undefined }}>{due.length}</div>
-                    <div className="tiny faint">{dueTotal > 0 ? `${inr(dueTotal)} balance due` : 'All invoices settled'}</div>
-                  </Tile>
-                  <Tile onClick={() => setTab('filings')}>
-                    <div className="row sb"><span className="small muted">Filings completed</span><CalendarClock size={15} className="faint" /></div>
-                    <div className="big-num" style={{ color: 'var(--ok)' }}>{filedCount}</div>
-                    <div className="tiny faint">of {tasks.length} tracked deliverables</div>
-                  </Tile>
+                  <HeroKpi icon={FolderOpen} label="Documents needed" value={open.length} sub={open.length ? 'Requested by your CA' : 'All requested files uploaded'} tag={open.length ? 'Upload' : 'Clear'} tone="amber" onClick={() => setTab('upload')} />
+                  <HeroKpi icon={ShieldCheck} label="To approve" value={approveCount} sub={approveCount ? 'OTP or fee confirmation pending' : 'Nothing awaiting sign-off'} tag={approveCount ? 'Action' : 'Done'} tone="indigo" onClick={() => setTab('approve')} />
+                  <HeroKpi icon={Receipt} label="Invoices due" value={due.length} sub={dueTotal > 0 ? `${inr(dueTotal)} balance due` : 'All invoices settled'} tag={due.length ? 'Pending' : 'Paid'} tone="red" onClick={() => setTab('pay')} />
+                  <HeroKpi icon={CalendarClock} label="Filings completed" value={filedCount} sub={`of ${tasks.length} tracked deliverables`} tag="Status" tone="green" onClick={() => setTab('filings')} />
                 </div>
 
                 <div className="bento">
                   <div className="s7">
-                    <Tile title="Your filings & work in progress" action={<Button size="xs" variant="ghost" onClick={() => setTab('filings')}>View all ({tasks.length})</Button>}>
+                    <Tile className="tile-t-indigo" title="Your filings & work in progress" action={<Button size="xs" variant="ghost" onClick={() => setTab('filings')}>View all ({tasks.length})</Button>}>
                       {!active.length && <Empty icon={CheckCircle2} title="No active deliverables yet" />}
                       {active.map((t) => (
                         <div key={t.id} className="list-item" style={{ padding: '8px 6px' }}>
@@ -431,7 +422,7 @@ export default function Portal() {
                   </div>
 
                   <div className="s5 col gap-l">
-                    <Tile title="Needs your attention">
+                    <Tile className="tile-t-amber" title="Needs your attention">
                       {!attention.length && <Empty icon={CheckCircle2} title="All caught up">No pending actions from your side right now.</Empty>}
                       {attention.map((a) => (
                         <div key={a.id} className="act-row click" onClick={a.go}>
@@ -445,7 +436,7 @@ export default function Portal() {
                       ))}
                     </Tile>
 
-                    <Tile title="Recent documents" action={<Button size="xs" variant="ghost" onClick={() => setTab('upload')}>Open documents</Button>}>
+                    <Tile className="tile-t-blue" title="Recent documents" action={<Button size="xs" variant="ghost" onClick={() => setTab('upload')}>Open documents</Button>}>
                       {!cleanFiles.length && <Empty icon={FileText} title="No files uploaded yet" />}
                       {cleanFiles.slice(0, 5).map((d) => (
                         <div key={d.id} className="row sb small" style={{ padding: '6px 0', borderBottom: '1px solid var(--line-soft)' }}>
@@ -455,7 +446,7 @@ export default function Portal() {
                       ))}
                     </Tile>
 
-                    <Tile title="Your CA team">
+                    <Tile className="tile-t-emerald" title="Your CA team">
                       <div className="row sb">
                         <div className="row">
                           <Avatar name={userName(db, entity.partnerId)} size={34} />

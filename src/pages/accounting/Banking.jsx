@@ -8,7 +8,7 @@ import { can } from '../../domain/rbac.js'
 import { amtP, inrP } from '../../lib/format.js'
 import { fmtDate, fmtShort, addDays } from '../../lib/dates.js'
 import { parseCsv, toCsv, download } from '../../lib/csv.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { AccountPicker } from './VoucherEntry.jsx'
 
 function ImportModal({ eid, bankId, onClose }) {

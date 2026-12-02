@@ -263,7 +263,7 @@ export default function People() {
       <div className="tabs mb">
         {main.map(([k, label]) => <NavLink key={k} to={k ? `/people/${k}` : '/people'} end className={() => `tab ${current === k ? 'active' : ''}`}>{label}</NavLink>)}
       </div>
-      {allowed && View ? <View /> : <Empty title="Not available for your role" />}
+      <div className="page-enter" key={tab}>{allowed && View ? <View /> : <Empty title="Not available for your role" />}</div>
     </>
   )
 }

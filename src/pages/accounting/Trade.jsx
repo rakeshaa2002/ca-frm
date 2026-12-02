@@ -12,7 +12,7 @@ import { GST_RATES } from '../../domain/gst.js'
 import { STATES, isGstin } from '../../lib/validate.js'
 import { inrP, inrShort, maskGstin } from '../../lib/format.js'
 import { fmtDate, fmtShort, addDays } from '../../lib/dates.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { VoucherDrawer } from './DayBook.jsx'
 
 const COPY = {

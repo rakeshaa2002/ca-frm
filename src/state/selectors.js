@@ -1,4 +1,4 @@
-// Derived, permission-aware data for dashboards and lists. Every KPI on screen comes from here so
+                                                                                                                                                                      // Derived, permission-aware data for dashboards and lists. Every KPI on screen comes from here so
 // the number and its filtered drill-down list always agree (blueprint §12).
 import { can, visibleEntityIds, LEVELS, canSeeEntity } from '../domain/rbac.js'
 import { isOpen, riskOf } from '../domain/tasks.js'

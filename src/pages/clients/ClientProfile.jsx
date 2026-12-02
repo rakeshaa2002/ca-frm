@@ -57,6 +57,7 @@ export default function ClientProfile() {
         </div>
       </div>
       <Tabs value={tab} onChange={(t) => setSp({ tab: t })} tabs={T} />
+      <div className="page-enter" key={tab}>
       {tab === 'agreements' && <AgreementList key={id} entity={e} />}
       {tab === 'queries' && <QueryList key={id} entity={e} />}
       {tab === 'tax' && <TaxRecords key={id} entity={e} />}
@@ -94,6 +95,7 @@ export default function ClientProfile() {
         </div>
       )}
       {tab === 'activity' && <Tile><div className="timeline">{data.audit.map((a) => <div key={a.id} className="tl-item"><div className="small"><b>{userName(db, a.actorId)}</b> <span className="muted">{a.summary}</span></div><div className="tiny faint">{fmtDate(isoOfMs(a.at))} · {fmtTime(a.at)}{a.actorRole ? ` · ${ROLES[a.actorRole]?.short || a.actorRole}` : ''}</div></div>)}</div>{!data.audit.length && <Empty title="No activity yet" />}</Tile>}
+      </div>
       {log && <LogExtra entityId={id} onClose={() => setLog(false)} />}
       {linkSent && <Modal title="Magic link sent" center onClose={() => setLinkSent(null)} footer={<a className="btn primary" href={`#/portal/m/${linkSent}`} target="_blank" rel="noreferrer" onClick={() => setLinkSent(null)}><ExternalLink size={14} />Open as client (demo)</a>}><p className="small">{c?.name} received a {c?.whatsappConsent?.given ? 'WhatsApp' : 'email'} message with a secure link valid for 30 days. They sign in with an OTP — no password.</p><p className="tiny faint mono mt-s">#/portal/m/{linkSent}</p></Modal>}
     </>

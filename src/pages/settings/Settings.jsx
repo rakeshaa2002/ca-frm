@@ -352,7 +352,7 @@ export default function Settings() {
     <>
       <PageHeader title="Settings" subtitle="Manage staff, roles, permissions and activity logs." />
       <div className="tabs mb">{tabs.map(([k, label]) => <NavLink key={k} to={k ? `/settings/${k}` : '/settings'} end className={() => (cur?.[0] === k ? 'active' : '')}>{label}</NavLink>)}</div>
-      {View ? <View /> : <Empty title="Not available for your role" />}
+      <div className="page-enter" key={sub}>{View ? <View /> : <Empty title="Not available for your role" />}</div>
     </>
   )
 }

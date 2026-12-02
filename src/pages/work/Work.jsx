@@ -358,6 +358,7 @@ export default function Work() {
     <>
       <PageHeader title="Tasks Management" subtitle="Every engagement becomes tasks with checklists, SOPs and a review chain." actions={<>{can(user, 'tasks.assign') && <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>New task</Button>}</>} />
       <div className="tabs">{VIEWS.map(([v, l]) => <button key={v} className={view === v ? 'on' : ''} onClick={() => nav(v === 'list' ? `/work${qs}` : `/work/${v}${(v === 'kanban' || v === 'board') ? qs : ''}`)}>{l}</button>)}</div>
+      <div className="page-enter" key={view}>
       {view === 'list' && (
         <>
           <WorkBoxes w={work} state={state} onPick={pickState} />
@@ -408,6 +409,7 @@ export default function Work() {
           )}
         </div>
       )}
+      </div>
       {creating && <NewTask onClose={() => setCreating(false)} />}
     </>
   )

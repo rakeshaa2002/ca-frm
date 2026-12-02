@@ -1,41 +1,62 @@
-// Sales & purchase documents on top of the posting engine (blueprint §8 Sales / Purchases / Inventory / Tax):
-// invoice-level settlement (FIFO), estimates & purchase orders (non-posting), recurring invoice templates,
-// stock adjustments for the periodic weighted-average method, and the TDS register / challan tracker.
-// Nothing here edits a posted journal: documents either stay outside the ledger or become draft vouchers.
-import { accountsOf, fyFor, findTagged, accountMap } from './ledger.js'
+// Sales and purchase documents outside the ledger (estimates, orders, challans, requisitions, recurring templates),
+// line and tax maths, bill-wise settlement, and the TDS register.
+// Nothing here edits a posted journal: documents stay outside the ledger or become draft vouchers (see erp.js).
+import { accountsOf, fyFor, findTagged, accountMap, openItems } from './ledger.js'
 import { fail } from './errors.js'
 import { fyOf, addDays, addMonths, diffDays, monthKey, monthEnd } from '../lib/dates.js'
 
+// side: whose party; pull: what it can be made from; save: status given by "Save"; ready: statuses the next document
+// can use; goods: stock items only, and goods move when it is confirmed; part / done: shown once its lines are used.
 export const DOC_KINDS = {
-  estimate: { label: 'Estimate', series: 'EST', posts: 'sales' },
-  po: { label: 'Purchase order', series: 'PO', posts: 'purchase' },
-  recurring: { label: 'Recurring invoice', series: 'REC', posts: 'sales' },
-  recurring_jv: { label: 'Recurring journal', series: 'RJV', posts: 'journal' },
+  estimate: { route: 'estimates', label: 'Estimate', plural: 'Estimates', series: 'EST', side: 'sales', posts: 'sales', pull: [], save: 'sent', ready: ['draft', 'sent', 'accepted'], part: 'Part used', done: 'Converted', steps: { draft: ['sent', 'declined'], sent: ['accepted', 'declined', 'expired'], accepted: ['declined'] } },
+  so: { route: 'sales-orders', label: 'Sales order', plural: 'Sales orders', series: 'SO', side: 'sales', posts: 'sales', pull: ['estimate'], save: 'confirmed', ready: ['confirmed'], part: 'Part delivered', done: 'Completed', steps: { draft: ['confirmed', 'cancelled'], confirmed: ['closed', 'cancelled'] } },
+  dispatch: { route: 'dispatches', label: 'Dispatch', plural: 'Dispatches', series: 'DC', side: 'sales', posts: 'sales', pull: ['so'], goods: true, save: 'confirmed', ready: ['confirmed'], words: { confirmed: 'Dispatched' }, part: 'Part invoiced', done: 'Invoiced', steps: { draft: ['confirmed', 'cancelled'], confirmed: ['cancelled'] } },
+  sales_rc: { route: 'sales-return-challans', label: 'Sales return challan', plural: 'Sales return challans', series: 'SRC', side: 'sales', posts: 'credit_note', pull: ['invoice', 'dispatch'], mustPull: true, goods: true, save: 'confirmed', ready: ['confirmed'], words: { confirmed: 'Goods received back' }, part: 'Part credited', done: 'Credit note made', steps: { draft: ['confirmed', 'cancelled'], confirmed: ['cancelled'] } },
+  preq: { route: 'requisitions', label: 'Purchase requisition', plural: 'Purchase requisitions', series: 'PR', side: 'purchase', noParty: true, pull: [], save: 'submitted', ready: ['approved'], part: 'Part ordered', done: 'Ordered', steps: { draft: ['submitted', 'cancelled'], submitted: ['approved', 'rejected', 'cancelled'], approved: ['closed'] } },
+  po: { route: 'purchase-orders', label: 'Purchase order', plural: 'Purchase orders', series: 'PO', side: 'purchase', posts: 'purchase', pull: ['preq'], save: 'sent', ready: ['sent'], part: 'Part received', done: 'Completed', steps: { draft: ['sent', 'cancelled'], sent: ['closed', 'cancelled'] } },
+  grn: { route: 'grns', label: 'Goods receipt note', plural: 'Goods receipt notes', series: 'GRN', side: 'purchase', posts: 'purchase', pull: ['po'], goods: true, save: 'confirmed', ready: ['confirmed'], words: { confirmed: 'Received' }, part: 'Part billed', done: 'Billed', steps: { draft: ['confirmed', 'cancelled'], confirmed: ['cancelled'] } },
+  purchase_rc: { route: 'purchase-return-challans', label: 'Purchase return challan', plural: 'Purchase return challans', series: 'PRC', side: 'purchase', posts: 'debit_note', pull: ['grn', 'bill'], mustPull: true, goods: true, save: 'confirmed', ready: ['confirmed'], words: { confirmed: 'Goods sent back' }, part: 'Part debited', done: 'Debit note made', steps: { draft: ['confirmed', 'cancelled'], confirmed: ['cancelled'] } },
+  recurring: { label: 'Recurring invoice', series: 'REC', side: 'sales', posts: 'sales', steps: { active: ['paused', 'closed'], paused: ['active', 'closed'] } },
+  recurring_jv: { label: 'Recurring journal', series: 'RJV', posts: 'journal', steps: { active: ['paused', 'closed'], paused: ['active', 'closed'] } },
 }
 export const isRecurringKind = (k) => k === 'recurring' || k === 'recurring_jv'
 export const DOC_STATUS = {
   draft: { label: 'Draft', tone: 'neutral' }, sent: { label: 'Sent', tone: 'info' }, accepted: { label: 'Accepted', tone: 'ok' },
-  declined: { label: 'Declined', tone: 'bad' }, converted: { label: 'Converted', tone: 'violet' }, expired: { label: 'Expired', tone: 'warn' },
-  active: { label: 'Active', tone: 'ok' }, paused: { label: 'Paused', tone: 'neutral' }, closed: { label: 'Closed', tone: 'neutral' },
+  declined: { label: 'Declined', tone: 'bad' }, expired: { label: 'Expired', tone: 'warn' }, confirmed: { label: 'Confirmed', tone: 'info' },
+  submitted: { label: 'Waiting for approval', tone: 'violet' }, approved: { label: 'Approved', tone: 'ok' }, rejected: { label: 'Rejected', tone: 'bad' },
+  closed: { label: 'Closed', tone: 'neutral' }, cancelled: { label: 'Cancelled', tone: 'neutral' },
+  active: { label: 'Active', tone: 'ok' }, paused: { label: 'Paused', tone: 'neutral' },
 }
+export const DEAD = ['cancelled', 'declined', 'rejected']
 export const INV_STATUS = { paid: { label: 'Paid', tone: 'ok' }, partial: { label: 'Part-paid', tone: 'info' }, unpaid: { label: 'Unpaid', tone: 'neutral' }, overdue: { label: 'Overdue', tone: 'bad' } }
 
-export const lineTaxable = (l) => Math.round((Number(l.qty) || 0) * (Number(l.rate) || 0))
-export function docTotals(lines = []) {
-  let taxable = 0, tax = 0
-  for (const l of lines) { const t = lineTaxable(l); taxable += t; tax += Math.round((t * (Number(l.taxRate) || 0)) / 100) }
-  return { taxable, tax, total: taxable + tax }
+// One line in paise. `inclusive`: the rate already includes GST. Charges (packing, freight…) are part of the taxable value.
+export function calcLine(l, { inclusive = false } = {}) {
+  const taxRate = Number(l.taxRate) || 0
+  const gross = Math.round((Number(l.qty) || 0) * (Number(l.rate) || 0))
+  const disc = Math.round((gross * (Number(l.discPct) || 0)) / 100)
+  const charge = Math.round(((gross - disc) * (Number(l.chargePct) || 0)) / 100)
+  const net = gross - disc + charge
+  const taxable = inclusive ? Math.round((net * 100) / (100 + taxRate)) : net
+  const tax = inclusive ? net - taxable : Math.round((taxable * taxRate) / 100)
+  return { gross, disc, charge, taxable, tax, total: taxable + tax }
+}
+export const lineTaxable = (l, opts) => calcLine(l, opts).taxable
+export function docTotals(lines = [], opts) {
+  const t = { gross: 0, disc: 0, charge: 0, taxable: 0, tax: 0, total: 0 }
+  for (const l of lines) { const c = calcLine(l, opts); for (const k of Object.keys(t)) t[k] += c[k] }
+  return t
 }
 
 // Sales/Purchase ledger used for an item or a GST rate (mirrors the voucher screen's mapping).
 export function tradeAccount(books, entityId, kind, rate) {
-  const accs = accountsOf(books, entityId)
+  const accs = accountsOf(books, entityId).filter((a) => !a.tags?.includes('stock_issue')) // a contra ledger, never a default
   const isSale = kind === 'sales'
-  const named = accs.find((a) => a.name.startsWith(isSale ? 'Sales' : 'Purchases') && a.name.includes(`${rate}%`))
+  const named = accs.find((a) => a.name.startsWith(isSale ? 'Sales' : 'Purchases') && new RegExp(`(^|\\D)${rate}%`).test(a.name))
   return named || accs.find((a) => a.group === (isSale ? 'sales' : 'purchases')) || accs.find((a) => a.group === (isSale ? 'direct_incomes' : 'direct_expenses'))
 }
 
-// Turn a document into the form the voucher builders expect (amounts in paise).
+// Turn a recurring template into the form the voucher builders expect (amounts in paise).
 export function docToVoucherForm(books, doc, { date, invoiceNo } = {}) {
   if (doc.kind === 'recurring_jv') return { date, ref: invoiceNo || doc.number, narration: `${doc.notes || 'Recurring journal'} (${doc.number})`, lines: doc.jvLines.map((l) => ({ accountId: l.accountId, dr: l.dr || 0, cr: l.cr || 0 })) }
   const kind = DOC_KINDS[doc.kind].posts
@@ -67,67 +88,31 @@ export function dueRuns(tpl, today) {
   return out
 }
 
-// Invoice-level settlement for the financial year containing `asOf`: party credits (receipts, credit notes,
-// journals) are applied FIFO to party debits (opening balance, invoices). Unapplied credit = advance.
+// Bill-wise settlement for the Sales and Purchase screens, from the same open items as the ageing report.
+// A bill is due on its own due date, or after the party's credit days counted from the bill date.
+const BILL_TYPES = ['sales', 'sales_debit_note', 'purchase', 'purchase_credit_note', 'expense', 'opening', 'journal']
+export const billDateOf = (j) => j.meta?.billDate || j.date
+export const dueDateOf = (j, party) => j.meta?.dueDate || addDays(billDateOf(j), party?.creditDays ?? 30)
 export function settlement(books, entityId, { asOf, kind = 'sales' }) {
   const fy = fyFor(books, entityId, asOf) || fyOf(asOf)
   const receivable = kind === 'sales'
-  const group = receivable ? 'sundry_debtors' : 'sundry_creditors'
-  const docType = receivable ? 'sales' : 'purchase'
-  const parties = accountsOf(books, entityId).filter((a) => a.group === group)
-  const pIds = new Set(parties.map((p) => p.id))
-  const per = new Map(parties.map((p) => [p.id, []]))
-  for (const j of books.journals) {
-    if (j.entityId !== entityId || j.status !== 'posted' || j.date < fy.start || j.date > asOf) continue
-    for (const l of j.lines) {
-      if (!pIds.has(l.accountId)) continue
-      const amt = receivable ? (l.dr || 0) - (l.cr || 0) : (l.cr || 0) - (l.dr || 0)
-      if (amt) per.get(l.accountId).push({ j, amt })
+  const docs = [], parties = []
+  for (const row of openItems(books, entityId, { asOf, kind: receivable ? 'receivable' : 'payable' })) {
+    const p = row.party
+    let overdue = 0
+    for (const b of row.bills) {
+      const due = dueDateOf(b.j, p)
+      const status = b.open === 0 ? 'paid' : due < asOf ? 'overdue' : b.open < b.amt ? 'partial' : 'unpaid'
+      if (status === 'overdue') overdue += b.open
+      if (b.open || (BILL_TYPES.includes(b.j.type) && !b.j.reversedById)) docs.push({ j: b.j, party: p, date: b.j.date, number: b.j.number, invoiceNo: b.j.meta?.gst?.invoiceNo || b.j.ref || '', dueDate: due, total: b.amt, settled: b.amt - b.open, open: b.open, status, days: diffDays(asOf, due), isOpening: b.j.type === 'opening' || !!b.carried, items: b.j.meta?.items || [], by: b.by })
     }
-  }
-  const docs = []; const parties2 = []
-  for (const p of parties) {
-    const items = per.get(p.id).sort((a, b) => a.j.date.localeCompare(b.j.date) || (a.j.postedAt || 0) - (b.j.postedAt || 0))
-    const debits = items.filter((i) => i.amt > 0).map((i) => ({ ...i, open: i.amt }))
-    let pool = items.filter((i) => i.amt < 0).reduce((s, i) => s - i.amt, 0)
-    for (const d of debits) { const use = Math.min(d.open, pool); d.open -= use; pool -= use }
-    const terms = p.creditDays || 30
-    let outstanding = 0, overdue = 0
-    for (const d of debits) {
-      const due = addDays(d.j.date, terms)
-      const status = d.open === 0 ? 'paid' : due < asOf ? 'overdue' : d.open < d.amt ? 'partial' : 'unpaid'
-      outstanding += d.open; if (status === 'overdue') overdue += d.open
-      if (d.j.type === docType || d.j.type === 'opening' || d.j.type === 'journal') docs.push({ j: d.j, party: p, date: d.j.date, number: d.j.number, invoiceNo: d.j.meta?.gst?.invoiceNo || d.j.ref || '', dueDate: due, total: d.amt, settled: d.amt - d.open, open: d.open, status, days: diffDays(asOf, due), isOpening: d.j.type === 'opening', items: d.j.meta?.items || [] })
-    }
-    const notes = items.filter((i) => i.amt < 0 && (i.j.type === (receivable ? 'credit_note' : 'debit_note'))).map((i) => i.j)
-    parties2.push({ party: p, outstanding, overdue, advance: pool, net: outstanding - pool, notes, terms, invoices: debits.length, lastActivity: items.at(-1)?.j.date || null })
+    const notes = row.credits.filter((c) => c.j.type === (receivable ? 'credit_note' : 'debit_note')).map((c) => c.j)
+    const dates = [...row.bills, ...row.credits].map((x) => x.j.date).sort()
+    parties.push({ party: p, outstanding: row.outstanding, overdue, advance: row.advance, net: row.net, notes, terms: p.creditDays ?? 30, invoices: row.bills.length, lastActivity: dates.at(-1) || null, credits: row.credits })
   }
   docs.sort((a, b) => b.date.localeCompare(a.date))
-  return { fy, docs, parties: parties2, totals: { outstanding: parties2.reduce((s, x) => s + x.outstanding, 0), overdue: parties2.reduce((s, x) => s + x.overdue, 0), advance: parties2.reduce((s, x) => s + x.advance, 0) } }
-}
-
-// Item movement ledger (posted vouchers + stock adjustments), weighted average running balance.
-export function itemLedger(books, entityId, itemId, { to }) {
-  const it = (books.items || []).find((i) => i.id === itemId && i.entityId === entityId) || fail('NOT_FOUND', 'Item not found')
-  const mv = []
-  for (const j of books.journals) {
-    if (j.entityId !== entityId || j.status !== 'posted' || j.date > to || !j.meta?.items?.length) continue
-    const kind = j.type === 'reversal' ? j.meta.reversalOfType : j.type
-    for (const m of j.meta.items) if (m.itemId === itemId) mv.push({ date: j.date, at: j.postedAt || 0, kind, qty: Math.abs(m.qty), amount: Math.abs(m.amount), ref: j.number, journalId: j.id, reversal: j.type === 'reversal' })
-  }
-  for (const a of books.stockAdj || []) if (a.entityId === entityId && a.itemId === itemId && a.date <= to) mv.push({ date: a.date, at: a.at, kind: a.qty > 0 ? 'adjust_in' : 'adjust_out', qty: Math.abs(a.qty), ref: a.number, reason: a.reason, adjId: a.id })
-  mv.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at)
-  let qty = it.opening?.qty || 0, value = it.opening?.value || 0
-  const rows = [{ date: it.opening?.date || '', kind: 'opening', qty: qty, inQty: qty, outQty: 0, balQty: qty, balValue: value, ref: 'Opening' }]
-  for (const m of mv) {
-    const avg = qty > 0 ? value / qty : it.cost || 0
-    const inward = m.kind === 'adjust_in' || (m.kind !== 'adjust_out' && (m.kind === 'purchase' || m.kind === 'credit_note') !== !!m.reversal)
-    const val = m.kind === 'purchase' && !m.reversal ? m.amount : Math.round(avg * m.qty)
-    if (inward) { qty += m.qty; value += val } else { qty -= m.qty; value -= val }
-    if (qty <= 0) { qty = Math.max(0, qty); if (qty === 0) value = 0 }
-    rows.push({ ...m, inQty: inward ? m.qty : 0, outQty: inward ? 0 : m.qty, value: val, balQty: qty, balValue: value })
-  }
-  return { item: it, rows, qty, value, avgCost: qty ? Math.round(value / qty) : 0 }
+  const sum = (k) => parties.reduce((t, x) => t + x[k], 0)
+  return { fy, docs, parties, totals: { outstanding: sum('outstanding'), overdue: sum('overdue'), advance: sum('advance') } }
 }
 
 // TDS: deductions (payments with a section), deposits (payments debiting TDS payable), monthly due = 7th of next
@@ -142,7 +127,7 @@ export function tdsRegister(books, entityId, { from, to }) {
     for (const l of j.lines) {
       if (payable && l.accountId === payable.id && l.cr) {
         const payee = j.lines.find((x) => x.dr && x.accountId !== payable.id)
-        deductions.push({ j, date: j.date, month: monthKey(j.date), section: j.meta?.tds?.section || (l.memo || '').split(' ')[0] || '—', rate: j.meta?.tds?.rate || null, base: payee?.dr || 0, tds: l.cr, payee: accs.get(payee?.accountId)?.name || j.narration })
+        deductions.push({ j, date: j.date, month: monthKey(j.date), section: j.meta?.tds?.section || (l.memo || '').split(' ')[0] || '—', rate: j.meta?.tds?.rate || null, base: j.meta?.tds?.base ?? payee?.dr ?? 0, tds: l.cr, payee: accs.get(j.partyId || payee?.accountId)?.name || j.narration })
       }
       if (payable && l.accountId === payable.id && l.dr) deposits.push({ j, date: j.date, amount: l.dr, ref: j.ref || j.number, month: /TDS-(\d{4}-\d{2})/.exec(j.ref || '')?.[1] || monthKey(addMonths(`${monthKey(j.date)}-01`, -1)) })
       if (receivable && l.accountId === receivable.id && l.dr) received.push({ j, date: j.date, amount: l.dr, from: accs.get(j.partyId)?.name || j.narration })

@@ -84,10 +84,10 @@ export default function Assistant({ open, onOpen, onClose }) {
   return (
     <div className="chatbot">
       {open ? (
-        <section className="tile chat-panel" role="dialog" aria-label="AI Practice Assistant">
+        <section className="tile tile-t-indigo chat-panel" role="dialog" aria-label="AI Practice Assistant">
           <div className="tile-h" style={{ paddingBottom: 10, borderBottom: '1px solid var(--line)' }}>
             <span className="row gap-s">
-              <Sparkles size={16} style={{ color: 'var(--accent)' }} />
+              <span className="head-ic hi-indigo"><Sparkles size={14} /></span>
               <span><b className="small" style={{ display: 'block', lineHeight: 1.2 }}>AI Practice Assistant</b><span className="tiny faint">Permission-filtered firm data</span></span>
             </span>
             <div className="row gap-s">
@@ -113,7 +113,7 @@ export default function Assistant({ open, onOpen, onClose }) {
             ))}
             {msgs.length < 3 && (
               <div className="row wrap gap-s mt-s">
-                {SUGGEST.map((s) => <button key={s} type="button" className="btn xs" style={{ whiteSpace: 'normal', textAlign: 'left' }} onClick={() => ask(s)}>{s}</button>)}
+                {SUGGEST.map((s) => <button key={s} type="button" className="quick-pill" style={{ whiteSpace: 'normal', textAlign: 'left', fontSize: 12, padding: '5px 10px' }} onClick={() => ask(s)}>{s}</button>)}
               </div>
             )}
             <div ref={end} />
@@ -125,7 +125,7 @@ export default function Assistant({ open, onOpen, onClose }) {
           <div className="tiny faint" style={{ padding: '0 12px 10px' }}>Rule-based MVP · stays in browser · verify before acting on tax/financial matters.</div>
         </section>
       ) : (
-        <Button variant="primary" icon={Sparkles} onClick={onOpen} style={{ borderRadius: 30, padding: '12px 18px', boxShadow: 'var(--shadow-lg)' }} aria-label="Open AI Assistant">
+        <Button variant="primary" className="ai-btn" icon={Sparkles} onClick={onOpen} style={{ borderRadius: 30, padding: '12px 18px', boxShadow: 'var(--shadow-lg)' }} aria-label="Open AI Assistant">
           AI Assistant
         </Button>
       )}

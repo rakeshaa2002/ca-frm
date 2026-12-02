@@ -12,7 +12,7 @@ import { GST_RATES } from '../../domain/gst.js'
 import { inrP, inrShort } from '../../lib/format.js'
 import { fmtDate, fmtShort } from '../../lib/dates.js'
 import { userName } from '../../state/selectors.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import { VoucherDrawer } from './DayBook.jsx'
 
 const KIND = { opening: 'Opening', purchase: 'Purchase', sales: 'Sale', credit_note: 'Sales return', debit_note: 'Purchase return', adjust_in: 'Adjustment +', adjust_out: 'Adjustment −' }

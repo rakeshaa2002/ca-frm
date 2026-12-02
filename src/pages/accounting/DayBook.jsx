@@ -9,13 +9,15 @@ import { userName } from '../../state/selectors.js'
 import { amtP, inrP } from '../../lib/format.js'
 import { fmtDate, fmtDateTime } from '../../lib/dates.js'
 import { toCsv, download } from '../../lib/csv.js'
-import { useBooks } from './Books.jsx'
+import { useBooks } from './useBooks.js'
 import VoucherReview from './VoucherReview.jsx'
+import { VoucherExtra } from './DocView.jsx'
 
 export function VoucherDrawer({ id, onClose }) {
   const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun()
   const [ask, setAsk] = useState(null); const [review, setReview] = useState(false)
-  const j = db.books.journals.find((x) => x.id === id)
+  const { eid } = useBooks()
+  const j = db.books.journals.find((x) => x.id === id && x.entityId === eid) // never another client's voucher
   if (!j) return null
   const accs = L.accountMap(db.books)
   const t = L.sumLines(j.lines)
@@ -24,7 +26,7 @@ export function VoucherDrawer({ id, onClose }) {
   const rev = j.reversedById && db.books.journals.find((x) => x.id === j.reversedById)
   const orig = j.reversalOf && db.books.journals.find((x) => x.id === j.reversalOf)
   return (
-    <Drawer title={`${L.VTYPES[j.type]?.label} ${j.number || '(unposted)'}`} subtitle={`${fmtDate(j.date)} · ${j.narration}`} onClose={onClose} footer={<>
+    <Drawer wide={!!j.meta?.gst} title={`${L.VTYPES[j.type]?.label} ${j.number || '(not posted)'}`} subtitle={`${fmtDate(j.date)} · ${j.narration}`} onClose={onClose} footer={<>
       {j.status === 'draft' && (mine || can(user, 'accounting.approve')) && <Button variant="danger" icon={Trash2} onClick={() => setAsk('delete')}>Delete draft</Button>}
       {j.status === 'draft' && mine && <Button variant="primary" icon={Send} onClick={() => run(() => api.accounting.submit(j.id), 'Submitted')}>Submit</Button>}
       {j.status === 'submitted' && can(user, 'accounting.approve') && <><Button icon={XCircle} onClick={() => setAsk('reject')} disabled={mine}>Send back</Button><Button variant="primary" icon={CheckCheck} disabled={mine} title={mine ? 'Maker-checker: you entered this voucher' : ''} onClick={() => run(() => can(user, 'accounting.post') ? api.accounting.approveAndPost(j.id) : api.accounting.approve(j.id), 'Approved')}>{can(user, 'accounting.post') ? 'Approve & post' : 'Approve'}</Button></>}
@@ -32,6 +34,8 @@ export function VoucherDrawer({ id, onClose }) {
       {j.status === 'posted' && !j.reversedById && !j.reversalOf && can(user, 'accounting.reverse') && <Button icon={Undo2} onClick={() => setAsk('reverse')}>Reverse</Button>}
     </>}>
       <div className="row wrap mb"><Chip tone={L.JSTATUS[j.status].tone} dot>{L.JSTATUS[j.status].label}</Chip>{j.reversedById && <Chip tone="risk">Reversed by {rev?.number}</Chip>}{orig && <Chip tone="info">Reversal of {orig.number}</Chip>}{j.source && <Chip>{j.source}</Chip>}{j.rejectionNote && <Chip tone="risk">Sent back: {j.rejectionNote}</Chip>}{j.meta?.gst && <Button size="xs" icon={Eye} onClick={() => setReview(true)}>Side-by-side</Button>}</div>
+      <VoucherExtra j={j} />
+      {j.meta?.gst && <h4 className="mt mb-s" style={{ fontSize: 13 }}>Accounting entry</h4>}
       <table className="table dense"><thead><tr><th>Ledger</th><th className="amt">Dr</th><th className="amt">Cr</th></tr></thead>
         <tbody>{j.lines.map((l, i) => <tr key={i}><td className="small">{accs.get(l.accountId)?.name}{l.memo && <div className="tiny faint">{l.memo}</div>}</td><td className="amt">{l.dr ? amtP(l.dr) : ''}</td><td className="amt">{l.cr ? amtP(l.cr) : ''}</td></tr>)}<tr className="total"><td>Total</td><td className="amt">{amtP(t.dr)}</td><td className="amt">{amtP(t.cr)}</td></tr></tbody></table>
       {j.meta?.gst && <div className="small mt">GST: taxable {inrP(j.meta.gst.taxable)} · CGST {inrP(j.meta.gst.cgst)} · SGST {inrP(j.meta.gst.sgst)} · IGST {inrP(j.meta.gst.igst)} · POS {j.meta.gst.pos}{j.meta.gst.rcm ? ' · RCM' : ''}{j.meta.gst.itc === false ? ' · ITC not claimed' : ''}</div>}

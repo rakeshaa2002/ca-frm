@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, Building2, MessageSquare, FileWarning, ShieldCheck, ShieldAlert, ClipboardCheck, Banknote, FileSignature, Receipt, Trash2, Calculator, Stamp, BookOpen } from 'lucide-react'
 import { useDb, useSession, useToday } from '../../store/hooks.js'
-import { PageHeader, Tile, Chip, Button, Empty, Updated, Seg } from '../../components/ui.jsx'
+import { PageHeader, Tile, Chip, Button, Empty, Updated, Seg, HeroKpi } from '../../components/ui.jsx'
 import { partnerActions } from '../../domain/practice.js'
 import { agreementActions } from '../../domain/agreements.js'
 import { visibleEntityIds } from '../../domain/rbac.js'
@@ -75,15 +75,15 @@ export function AdminHome() {
   const renew = agreementActions(db, ids, today)
   const kbUnread = (db.knowledge || []).filter((a) => !a.reads.some((r) => r.userId === user.id && r.version === a.version)).length
   const tiles = [
-    [Building2, 'Active clients', db.entities.filter((e) => ids.has(e.id) && !isFormer(e)).length, '/clients?show=active'],
-    [MessageSquare, 'Open client queries', queries.length, '/queries?status=open'],
-    [FileWarning, 'Documents awaited', docs.length, '/documents?view=requests&status=open'],
-    [FileSignature, 'Agreement actions', renew.length, '/clients?tab=agreements'],
+    [Building2, 'Active clients', db.entities.filter((e) => ids.has(e.id) && !isFormer(e)).length, 'Onboarded entities', 'Clients', 'indigo', '/clients?show=active'],
+    [FileWarning, 'Documents awaited', docs.length, docs.length ? 'Pending client upload' : 'All received', 'Docs', 'amber', '/documents?view=requests&status=open'],
+    [FileSignature, 'Agreement actions', renew.length, renew.length ? 'Renewals & letters' : 'All current', renew.length ? 'Due' : 'Clear', 'red', '/clients?tab=agreements'],
+    [MessageSquare, 'Open client queries', queries.length, queries.length ? 'Awaiting response' : 'Queue clear', 'Inbox', 'green', '/queries?status=open'],
   ]
   return (
     <>
-      <PageHeader title={`Good day, ${firstName(user.name)}`} subtitle="Office, client service and records at a glance." />
-      <div className="grid g4 mb">{tiles.map(([I, l, v, link]) => <Tile key={l} onClick={() => nav(link)}><div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div><div className="big-num">{v}</div></Tile>)}</div>
+      <PageHeader eyebrow="ADMIN DESK" title={`Good day, ${firstName(user.name)}`} subtitle="Office, client service and records at a glance." live />
+      <div className="grid g4 mb">{tiles.map(([I, l, v, sub, tag, tone, link]) => <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(link)} />)}</div>
       <div className="grid g2">
         <Tile title="Agreement actions" pad={false}>{!renew.length ? <Empty title="Nothing to do now" /> : renew.slice(0, 8).map((x) => <div key={x.id} className="list-item click" onClick={() => nav(`/clients/${x.entityId}?tab=agreements`)}><span className="grow small"><b>{x.title}</b><div className="tiny faint">{db.entities.find((e) => e.id === x.entityId)?.tradeName} · {x.detail}</div></span>{x.late && <Chip tone="warn">late</Chip>}</div>)}</Tile>
         <Tile title="Client queries waiting" pad={false}>{!queries.length ? <Empty title="No open queries" /> : queries.slice(0, 8).map((r) => <div key={r.id} className="list-item click" onClick={() => nav(`/comms?c=query:${r.id}`)}><span className="grow small"><b>{r.q.subject}</b><div className="tiny faint">{r.no} · {r.client} · {userName(db, r.assigneeId)}</div></span>{r.overdue ? <Chip tone="bad" dot>Overdue</Chip> : <Chip>{r.category}</Chip>}</div>)}</Tile>

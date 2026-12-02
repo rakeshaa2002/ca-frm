@@ -6,7 +6,7 @@ import {
   Receipt, FilePlus2, Wallet, TrendingDown, UsersRound, UserCheck, CalendarOff, Bell, Laptop,
 } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Field, Empty } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Field, Empty, HeroKpi } from '../../components/ui.jsx'
 import { TaskLine, AnomalyList, CapacityHeatmap } from '../../components/work.jsx'
 import { StackBar } from '../../components/viz.jsx'
 import { visibleTasks, approvalsFor, receivables, leakage, entityName, userName, upcomingDeadlines, revenueYear } from '../../state/selectors.js'
@@ -32,22 +32,18 @@ function ReviewerDesk() {
   }, [db, tasks, today])
 
   const kpis = [
-    [ClipboardCheck, 'Awaiting review', approvals.length, approvals.length ? 'Sign-off needed' : 'Queue clear', approvals.length ? 'var(--violet)' : undefined, '/work/review'],
-    [Clock, 'Client OTP pending', otp.length, otp.length ? 'Awaiting client sign-off' : 'None waiting', otp.length ? 'var(--warn)' : undefined, '/work?status=approved'],
-    [ShieldAlert, 'High ledger flags', anomalies.length, anomalies.length ? 'Check before signing' : 'No critical flags', anomalies.length ? 'var(--bad)' : undefined, '/accounting'],
-    [FileCheck2, 'Recent sign-offs', signed.length, 'By you recently', 'var(--ok)', '/compliance'],
+    [ClipboardCheck, 'Awaiting review', approvals.length, approvals.length ? 'Sign-off needed' : 'Queue clear', 'Queue', 'indigo', '/work/review'],
+    [Clock, 'Client OTP pending', otp.length, otp.length ? 'Awaiting client sign-off' : 'None waiting', 'Pending', 'amber', '/work?status=approved'],
+    [ShieldAlert, 'High ledger flags', anomalies.length, anomalies.length ? 'Check before signing' : 'No critical flags', anomalies.length ? 'Alert' : 'Clean', 'red', '/accounting'],
+    [FileCheck2, 'Recent sign-offs', signed.length, 'By you recently', 'Signed', 'green', '/compliance'],
   ]
 
   return (
     <>
-      <PageHeader title={`Review desk — ${firstName(user.name)}`} subtitle={`${approvals.length} item(s) need your sign-off. Approvals are maker-checker enforced and audited.`} />
+      <PageHeader eyebrow="REVIEW DESK" title={`Review desk — ${firstName(user.name)}`} subtitle={`${approvals.length} item(s) need your sign-off. Approvals are maker-checker enforced and audited.`} live />
       <div className="grid g4 mb">
-        {kpis.map(([I, l, v, sub, color, to]) => (
-          <Tile key={l} onClick={() => nav(to)}>
-            <div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div>
-            <div className="big-num" style={{ color }}>{v}</div>
-            <div className="tiny faint">{sub}</div>
-          </Tile>
+        {kpis.map(([I, l, v, sub, tag, tone, to]) => (
+          <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(to)} />
         ))}
       </div>
       <Tile title="Needs your action" className="mb"><ActionList grouped max={6} /></Tile>
@@ -83,22 +79,18 @@ function BillingHome() {
   const maxChart = Math.max(1, ...rev.months.flatMap((m) => [m.billed, m.collected]))
 
   const kpis = [
-    [Receipt, 'Draft invoices', drafts.length, drafts.length ? 'Ready to approve & send' : 'No drafts pending', drafts.length ? 'var(--accent)' : undefined, '/billing?tab=invoices&status=draft'],
-    [FilePlus2, 'Billable extra work', inr(billable.reduce((s, x) => s + x.hours * x.rate, 0)), `${billable.length} approved item(s)`, billable.length ? 'var(--ok)' : undefined, '/billing?tab=extra'],
-    [Wallet, 'Outstanding', inrShort(rec.total), `${inrShort(rec.overdue)} overdue`, rec.overdue ? 'var(--bad)' : undefined, '/billing?tab=receivables'],
-    [TrendingDown, 'Revenue leakage', inrShort(leak.total), 'Unbilled extra work', leak.total ? 'var(--warn)' : undefined, '/billing?tab=leakage'],
+    [Receipt, 'Draft invoices', drafts.length, drafts.length ? 'Ready to approve & send' : 'No drafts pending', 'Drafts', 'indigo', '/billing?tab=invoices&status=draft'],
+    [FilePlus2, 'Billable extra work', inr(billable.reduce((s, x) => s + x.hours * x.rate, 0)), `${billable.length} approved item(s)`, 'Billable', 'green', '/billing?tab=extra'],
+    [Wallet, 'Outstanding', inrShort(rec.total), `${inrShort(rec.overdue)} overdue`, rec.overdue ? 'Overdue' : 'Settled', 'red', '/billing?tab=receivables'],
+    [TrendingDown, 'Revenue leakage', inrShort(leak.total), 'Unbilled extra work', 'Watch', 'amber', '/billing?tab=leakage'],
   ]
 
   return (
     <>
-      <PageHeader title="Billing desk" subtitle="Collections, invoices, extra work and receivables health." actions={<Button variant="primary" onClick={() => nav('/billing?tab=invoices')}>Open billing</Button>} />
+      <PageHeader eyebrow="BILLING DESK" title="Billing desk" subtitle="Collections, invoices, extra work and receivables health." live actions={<Button variant="primary" onClick={() => nav('/billing?tab=invoices')}>Open billing</Button>} />
       <div className="grid g4 mb">
-        {kpis.map(([I, l, v, sub, color, to]) => (
-          <Tile key={l} onClick={() => nav(to)}>
-            <div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div>
-            <div className="big-num" style={{ color }}>{v}</div>
-            <div className="tiny faint">{sub}</div>
-          </Tile>
+        {kpis.map(([I, l, v, sub, tag, tone, to]) => (
+          <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(to)} />
         ))}
       </div>
       <div className="bento">
@@ -153,22 +145,18 @@ function HrHome() {
   const availableAssets = Math.max(0, assets.length - assignedAssets - repairAssets)
 
   const kpis = [
-    [UsersRound, 'Active staff', staff.length, 'In firm roster', undefined, '/people'],
-    [UserCheck, 'Present today', `${present}/${staff.length}`, staff.length ? `${pct(present / staff.length)} checked in` : '', 'var(--ok)', '/people/attendance'],
-    [CalendarOff, 'On leave today', onLeave, onLeave ? 'Approved leave' : 'Full team scheduled', onLeave ? 'var(--info)' : undefined, '/people/leave'],
-    [Bell, 'Pending approvals', pending.length + db.attendanceCorrections.filter((c) => c.status === 'pending').length, 'Leave, WFH & corrections', pending.length ? 'var(--warn)' : undefined, '/people/leave'],
+    [UsersRound, 'Active staff', staff.length, 'In firm roster', 'Roster', 'indigo', '/people'],
+    [Bell, 'Pending approvals', pending.length + db.attendanceCorrections.filter((c) => c.status === 'pending').length, 'Leave, WFH & corrections', 'Action', 'amber', '/people/leave'],
+    [CalendarOff, 'On leave today', onLeave, onLeave ? 'Approved leave' : 'Full team scheduled', 'Today', 'red', '/people/leave'],
+    [UserCheck, 'Present today', `${present}/${staff.length}`, staff.length ? `${pct(present / staff.length)} checked in` : '', 'Live', 'green', '/people/attendance'],
   ]
 
   return (
     <>
-      <PageHeader title="People desk" subtitle="Attendance, leave requests, staff workload and firm assets." actions={<Button variant="primary" icon={Laptop} onClick={() => nav('/people/assets')}>Manage assets</Button>} />
+      <PageHeader eyebrow="PEOPLE DESK" title="People desk" subtitle="Attendance, leave requests, staff workload and firm assets." live actions={<Button variant="primary" icon={Laptop} onClick={() => nav('/people/assets')}>Manage assets</Button>} />
       <div className="grid g4 mb">
-        {kpis.map(([I, l, v, sub, color, to]) => (
-          <Tile key={l} onClick={() => nav(to)}>
-            <div className="row sb"><span className="small muted">{l}</span><I size={15} className="faint" /></div>
-            <div className="big-num" style={{ color }}>{v}</div>
-            <div className="tiny faint">{sub}</div>
-          </Tile>
+        {kpis.map(([I, l, v, sub, tag, tone, to]) => (
+          <HeroKpi key={l} icon={I} label={l} value={v} sub={sub} tag={tag} tone={tone} onClick={() => nav(to)} />
         ))}
       </div>
       <div className="bento">

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 72" role="img" aria-label="CA Mitra">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14b8a6"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4 4)">
+    <rect width="64" height="64" rx="16" fill="url(#g)"/>
+    <path d="M15 47V22l14 15 19-19" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M38 17h11v11" fill="none" stroke="#fde68a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="48" cy="46" r="4" fill="#fde68a"/>
+  </g>
+  <text x="84" y="44" font-family="Geist, 'Segoe UI', Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.5"><tspan fill="#f8fafc">CA</tspan><tspan fill="#2dd4bf" dx="8">Mitra</tspan></text>
+  <text x="85" y="62" font-family="Geist, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="500" letter-spacing="2.2" fill="#94a3b8">YOUR PRACTICE PARTNER</text>
+</svg>

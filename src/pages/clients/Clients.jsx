@@ -44,6 +44,7 @@ export default function Clients() {
         actions={tab === 'list' && can(user, 'clients.manage') && <Button variant="primary" icon={Plus} onClick={() => nav('/clients/new')}>Onboard client</Button>}
       />
       <Tabs value={tab} onChange={(v) => setSp(v === 'agreements' ? { tab: 'agreements' } : {})} tabs={[['list', 'All clients', rows.length], ['agreements', 'Agreements', pendingAgreements || null]]} />
+      <div className="page-enter" key={tab}>
       {tab === 'agreements' ? <AgreementList /> : <>
       <div className="row wrap mb">
         <div className="search-pill" style={{ maxWidth: 380 }}><Search size={15} /><input style={{ border: 0, outline: 0, background: 'transparent', flex: 1 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, city, or full PAN / GSTIN / CIN" /></div>
@@ -66,6 +67,7 @@ export default function Clients() {
       )}
       <p className="tiny faint mt">PAN and GSTIN are masked in lists and search; full identifiers are revealed on the profile only for permitted roles, and every reveal is logged.</p>
       </>}
+      </div>
     </>
   )
 }

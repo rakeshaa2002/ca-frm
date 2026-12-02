@@ -1,7 +1,7 @@
 // GST working aids (Practice OS 04): GST Readiness / Return Completion Checklist, e-invoice & e-way bill records,
 // GSTR-9 annual summary from books. Records only — IRN / EWB generation is simulated; real generation needs an
 // authorised IRP / GSP connection (blueprint §9: do not claim direct filing until integrated and tested).
-import { registers, gstSummary, findTagged, balances } from './ledger.js'
+import { registers, gstSummary, findTagged, balances, REGISTER_TYPES } from './ledger.js'
 import { reconcile2b } from './gst2b.js'
 import { obligationState, effectiveDue } from './compliance.js'
 import { fyMonths, monthEnd, fmtMonth, diffDays } from '../lib/dates.js'
@@ -20,7 +20,7 @@ export function gstReadiness(db, entityId, month, today) {
   const open = reqs.filter((r) => r.status !== 'accepted')
   add('docs', 'Sales, purchase & bank data received', !open.length, open.length ? `${open.length} request(s) pending: ${open.map((r) => r.title.split(' — ')[0]).join(', ')}` : reqs.length ? 'all accepted' : hasBooks ? 'books maintained by the firm' : 'no requests raised', `/documents?view=requests&entity=${entityId}`)
   if (hasBooks) {
-    const drafts = books.journals.filter((j) => j.entityId === entityId && j.status !== 'posted' && j.date >= from && j.date <= to && ['sales', 'purchase', 'credit_note', 'debit_note'].includes(j.type))
+    const drafts = books.journals.filter((j) => j.entityId === entityId && j.status !== 'posted' && j.date >= from && j.date <= to && [...REGISTER_TYPES.sales, ...REGISTER_TYPES.purchase].includes(j.type))
     add('drafts', 'All sales & purchase vouchers posted', !drafts.length, drafts.length ? `${drafts.length} unposted voucher(s) in ${fmtMonth(month)}` : 'nothing pending', `/accounting/${entityId}/daybook?status=submitted`)
     const sales = registers(books, entityId, { from, to, kind: 'sales' })
     const noGstin = sales.filter((r) => !r.gstin && r.total > 25000000)

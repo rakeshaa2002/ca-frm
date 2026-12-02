@@ -1,6 +1,6 @@
 /* Calls: the ringing card (above everything) and the call window (below the header menus; can be dragged and made smaller).
    Both start at the top right, clear of the floating assistant button and the toasts. */
-.call-card { position: fixed; z-index: 55; top: 72px; right: 20px; width: 340px; max-width: calc(100vw - 24px); max-height: calc(100vh - 92px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-solid); box-shadow: var(--shadow-lg); }
+.call-card { position: fixed; z-index: 55; top: 72px; right: 20px; width: 340px; max-width: calc(100vw - 24px); max-height: calc(100vh - 92px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-solid); box-shadow: var(--shadow-lg); animation: popIn 0.2s cubic-bezier(0.22, 1, 0.36, 1); transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), padding 0.2s ease, gap 0.2s ease, box-shadow 0.2s ease; }
 .call-card.window { z-index: 4; }
 .call-card.window.small { width: 300px; gap: 6px; padding: 8px 12px; }
 .call-card.small .call-grid, .call-card.small .call-demo { display: none; } /* hidden media keeps playing */

@@ -17,23 +17,23 @@ import { CallsProvider } from './Calls.jsx'
 
 export function navFor(user) {
   if (!user) return []
-  if (user.role === 'support') return [{ to: '/', label: 'Support console', icon: LifeBuoy, end: true }]
+  if (user.role === 'support') return [{ to: '/', label: 'Support console', icon: LifeBuoy, color: '#38bdf8', end: true }]
   const staff = user.role !== 'client'
   return [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, show: true, key: 'actions' },
-    { to: '/leads', label: 'Leads', icon: Megaphone, show: can(user, 'leads.view'), key: 'leads' },
-    { to: '/clients', label: 'Clients', icon: Building2, show: can(user, 'clients.view') },
-    { to: '/work', label: 'Tasks Management', icon: ListTodo, show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
-    { to: '/people', label: 'HRMS', icon: UsersRound, show: staff },
-    { to: '/compliance', label: 'Compliance', icon: CalendarClock, show: can(user, 'compliance.view'), key: 'compliance' },
-    { to: '/accounting', label: 'Accounting', icon: Calculator, show: can(user, 'accounting.view') },
-    { to: '/documents', label: 'Documents', icon: FolderOpen, show: can(user, 'documents.view'), key: 'docs' },
-    { to: '/billing', label: 'Billing', icon: Receipt, show: can(user, 'billing.view') },
-    { to: '/comms', label: 'Communication', icon: MessagesSquare, show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
-    { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, show: can(user, 'comms.view') },
-    { to: '/knowledge', label: 'Knowledge', icon: Library, show: can(user, 'knowledge.view') },
-    { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, show: can(user, 'reports.view') },
-    { to: '/settings', label: 'Settings', icon: Settings, show: can(user, 'settings.users') || can(user, 'audit.view') },
+    { to: '/', label: 'Dashboard', icon: LayoutDashboard, color: '#818cf8', end: true, show: true, key: 'actions' },
+    { to: '/leads', label: 'Leads', icon: Megaphone, color: '#f472b6', show: can(user, 'leads.view'), key: 'leads' },
+    { to: '/clients', label: 'Clients', icon: Building2, color: '#38bdf8', show: can(user, 'clients.view') },
+    { to: '/work', label: 'Tasks Management', icon: ListTodo, color: '#fbbf24', show: ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p)), key: 'work' },
+    { to: '/people', label: 'HRMS', icon: UsersRound, color: '#34d399', show: staff },
+    { to: '/compliance', label: 'Compliance', icon: CalendarClock, color: '#c084fc', show: can(user, 'compliance.view'), key: 'compliance' },
+    { to: '/accounting', label: 'Accounting', icon: Calculator, color: '#2dd4bf', show: can(user, 'accounting.view') },
+    { to: '/documents', label: 'Documents', icon: FolderOpen, color: '#fb923c', show: can(user, 'documents.view'), key: 'docs' },
+    { to: '/billing', label: 'Billing', icon: Receipt, color: '#4ade80', show: can(user, 'billing.view') },
+    { to: '/comms', label: 'Communication', icon: MessagesSquare, color: '#60a5fa', show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
+    { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, color: '#facc15', show: can(user, 'comms.view') },
+    { to: '/knowledge', label: 'Knowledge', icon: Library, color: '#e879f9', show: can(user, 'knowledge.view') },
+    { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, color: '#fb7185', show: can(user, 'reports.view') },
+    { to: '/settings', label: 'Settings', icon: Settings, color: '#94a3b8', show: can(user, 'settings.users') || can(user, 'audit.view') },
   ].filter((n) => n.show)
 }
 
@@ -90,8 +90,10 @@ export default function Shell() {
   const today = useToday()
   const nav = useNavigate()
   const loc = useLocation()
+  const inBooks = /^\/accounting\/[^/]+/.test(loc.pathname)
   const toast = useToast()
-  const [collapsed, setCollapsed] = useState(false)
+  const [menuSmall, setMenuSmall] = useState(false)
+  const [booksMenuSmall, setBooksMenuSmall] = useState(true) // inside a client's books the main menu starts small, to leave room for the accounting menu
   const [mobileOpen, setMobileOpen] = useState(false)
   const [cmd, setCmd] = useState(null)
   const [assistant, setAssistant] = useState(false)
@@ -130,9 +132,12 @@ export default function Shell() {
     }
   }, [db, user, today])
 
+  const collapsed = inBooks ? booksMenuSmall : menuSmall
+  const setCollapsed = inBooks ? setBooksMenuSmall : setMenuSmall
   if (!user) return null
   if (user.role === 'client') return <Navigate to="/portal" replace />
   const items = navFor(user)
+  const curNav = items.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to))) || items[0]
   const unread = unreadFor(db, user.id).length
   return (
     <CallsProvider user={user}>
@@ -144,7 +149,7 @@ export default function Shell() {
         </div>
         <nav className="nav" aria-label="Main">
           {items.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} title={n.label}>
+            <NavLink key={n.to} to={n.to} end={n.end} title={n.label} style={{ '--nav-color': n.color }}>
               <n.icon size={18} /><span>{n.label}</span>{counts[n.key] ? <span className={`count ${n.key === 'compliance' || n.key === 'work' ? 'hot' : ''}`}>{counts[n.key]}</span> : null}
             </NavLink>
           ))}
@@ -156,16 +161,22 @@ export default function Shell() {
           <div className="powered">Powered by {db.firm.poweredBy || 'Arquette Digital'}</div>
         </div>
       </aside>
+      {mobileOpen && <div className="side-scrim" onClick={() => setMobileOpen(false)} aria-hidden="true" />}
       <div className="main">
         <header className="top">
           <IconButton icon={Menu} label="Menu" className="mobile-only" onClick={() => setMobileOpen((o) => !o)} />
           <IconButton icon={collapsed ? PanelLeft : PanelLeftClose} label="Collapse sidebar" className="desktop-only" onClick={() => setCollapsed((c) => !c)} />
+          {curNav && (
+            <nav className="crumb desktop-only" aria-label="Breadcrumb">
+              <span>Home</span><span>/</span><strong>{curNav.label}</strong>
+            </nav>
+          )}
           <button className="search-pill" onClick={() => setCmd({ voice: false })}>
-            <Search size={16} /><span className="grow ellipsis">Search or ask — “GST clients in Karnataka with pending GSTR-3B”</span><Kbd>Ctrl K</Kbd>
+            <Search size={16} /><span className="grow ellipsis">Search clients, tasks, vouchers — or ask AI…</span><Kbd>Ctrl K</Kbd>
           </button>
           <IconButton icon={Mic} label="Voice command" onClick={() => setCmd({ voice: true })} />
           <div className="grow" />
-          <button className={`btn sm ${assistant ? 'primary' : ''}`} onClick={() => setAssistant((a) => !a)} title="AI Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Assistant</span></button>
+          <button className="btn sm ai-btn" onClick={() => setAssistant((a) => !a)} title="AI Practice Assistant"><Sparkles size={14} /><span className="desktop-only">Ask AI</span></button>
           <CheckInButton />
           <IconButton icon={theme === 'dark' ? Sun : Moon} label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
           <div style={{ position: 'relative' }}>
@@ -178,7 +189,7 @@ export default function Shell() {
           </div>
           <IconButton icon={LogOut} label="Sign out" onClick={() => { signOut(); nav('/login') }} />
         </header>
-        <main className="content" id="main"><ErrorBoundary key={loc.pathname}><div className="page-enter"><Outlet /></div></ErrorBoundary></main>
+        <main className="content" id="main"><ErrorBoundary key={inBooks ? loc.pathname.split('/').slice(0, 3).join('/') : loc.pathname}><div className="page-enter"><Outlet /></div></ErrorBoundary></main>
       </div>
       {cmd && <CommandBar voice={cmd.voice} onClose={() => setCmd(null)} setTheme={setTheme} />}
       <Assistant open={assistant} onOpen={() => setAssistant(true)} onClose={() => setAssistant(false)} />

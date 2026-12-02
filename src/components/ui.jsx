@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 
 // Overlays render into <body> so tiles with their own stacking context (bento, glass blur) can't paint over them.
 const toBody = (node) => (typeof document !== 'undefined' ? createPortal(node, document.body) : node)
-import { X, Check, AlertTriangle } from 'lucide-react'
+import { X, Check, AlertTriangle, Sparkles, Columns3 } from 'lucide-react'
 import { initials } from '../lib/format.js'
 import { dueLabel, diffDays } from '../lib/dates.js'
 
@@ -23,10 +23,21 @@ export const Tile = ({ title, action, children, className = '', onClick, pad = t
     <div className={pad ? 'tile-b' : ''}>{children}</div>
   </section>
 )
-export const PageHeader = ({ title, subtitle, actions, children }) => (
+export const PageHeader = ({ eyebrow, title, subtitle, actions, live, badge, children }) => (
   <div className="page-h">
-    <div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}{children}</div>
-    {actions && <div className="row wrap">{actions}</div>}
+    <div>
+      {eyebrow && <div className="eyebrow">{eyebrow}</div>}
+      <h1>{title}</h1>
+      {subtitle && <p>{subtitle}</p>}
+      {children}
+    </div>
+    {(actions || badge || live) && (
+      <div className="row wrap gap-s">
+        {badge}
+        {live && <span className="live-pill"><Sparkles size={12} />{typeof live === 'string' ? live : 'LIVE'}</span>}
+        {actions}
+      </div>
+    )}
   </div>
 )
 export const Button = ({ variant = '', size = '', icon: Icon, children, className = '', ...p }) => (
@@ -111,3 +122,61 @@ export const FilterChips = ({ filters, onClear }) => {
   return <div className="filter-bar"><span className="tiny faint">Filters</span>{entries.map(([k, v]) => <span key={k} className="fchip">{k}: {String(v)}<button onClick={() => onClear(k)} aria-label={`Clear ${k}`}><X size={12} /></button></span>)}</div>
 }
 export const Updated = ({ at = Date.now(), extra }) => { const d = new Date(at); return <span className="updated">Updated {String(d.getHours()).padStart(2, '0')}:{String(d.getMinutes()).padStart(2, '0')}{extra ? ` · ${extra}` : ''}</span> }
+
+export const HeroKpi = ({ icon: Icon, label, value, sub, tag = 'Today', tone = 'indigo', onClick, className = '' }) => {
+  const Tag = onClick ? 'button' : 'div'
+  return (
+    <Tag type={onClick ? 'button' : undefined} className={`hero-kpi hk-${tone} ${onClick ? 'click' : ''} ${className}`} onClick={onClick}>
+      <div className="hk-top">
+        <span className="hk-ic">{Icon && <Icon size={18} strokeWidth={2.1} />}</span>
+        {tag && <span className="hk-tag">{tag}</span>}
+      </div>
+      <div className="hk-body">
+        <div className="hk-val">{value}</div>
+        <div className="hk-lbl">{label}</div>
+        {sub && <div className="hk-sub ellipsis">{sub}</div>}
+      </div>
+    </Tag>
+  )
+}
+
+export const StatusBoard = ({ title = 'Status Board', subtitle = 'Where every assignment currently stands', stages = [], total, onSelect, className = '' }) => {
+  const sum = total ?? stages.reduce((s, x) => s + (Number(s.count) || 0), 0)
+  return (
+    <section className={`status-board ${className}`}>
+      <div className="sb-head">
+        <span className="sb-ic"><Columns3 size={17} /></span>
+        <div>
+          <h3>{title}</h3>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+      </div>
+      <div className="sb-stages">
+        {stages.map((s) => {
+          const pct = sum ? Math.round(((Number(s.count) || 0) / sum) * 100) : 0
+          return (
+            <button
+              key={s.key || s.label}
+              type="button"
+              className={`sb-card ${s.focus ? 'is-focus' : ''}`}
+              style={{ '--sb-color': s.color || '#4f46e5' }}
+              onClick={() => onSelect?.(s)}
+            >
+              <span className="sb-topstrip" />
+              <div className="sb-count">{s.count}</div>
+              <div className="sb-lbl" title={s.label}>{s.label}</div>
+              <div className="sb-pct">{pct}% of {sum}</div>
+            </button>
+          )
+        })}
+      </div>
+      {sum > 0 && (
+        <div className="sb-track" aria-hidden="true">
+          {stages.filter((s) => Number(s.count) > 0).map((s) => (
+            <div key={s.key || s.label} className="sb-seg" style={{ width: `${(Number(s.count) / sum) * 100}%`, background: s.color || '#4f46e5' }} />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
