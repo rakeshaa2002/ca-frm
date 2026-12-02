@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, ListTodo, ShieldAlert, ClipboardCheck, UsersRound, ArrowRight } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Modal, Avatar, Empty, HeroKpi, StatusBoard } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Modal, Avatar, Empty, HeroKpi } from '../../components/ui.jsx'
 import { CapacityHeatmap, TaskStatus, AnomalyList } from '../../components/work.jsx'
 import { Bar } from '../../components/viz.jsx'
 import { visibleTasks, todayBuckets, approvalsFor, entityName, docsPending, bottlenecks, workYear, upcomingDeadlines, teamToday } from '../../state/selectors.js'
@@ -82,13 +82,6 @@ export default function ManagerDesk() {
   const due7 = b.next7.length + b.dueToday.length
   const openTasks = tasks.filter(isOpen).length
 
-  const stages = useMemo(() => [
-    { key: 'not_started', label: 'Not Started', count: tasks.filter((t) => t.status === 'not_started').length, color: '#818cf8', to: '/work?status=not_started&scope=team' },
-    { key: 'in_progress', label: 'In Progress', count: tasks.filter((t) => ['in_progress', 'waiting_client', 'blocked', 'changes_requested'].includes(t.status)).length, color: '#6366f1', to: '/work?status=in_progress&scope=team' },
-    { key: 'under_review', label: 'Under Review', count: tasks.filter((t) => t.status === 'ready_for_review' && t.chain?.[t.level] !== 'partner').length, color: '#4f46e5', to: '/work/review' },
-    { key: 'partner_review', label: 'Partner Review', count: tasks.filter((t) => (t.status === 'ready_for_review' && t.chain?.[t.level] === 'partner') || t.status === 'approved').length, color: '#4338ca', focus: true, to: '/work/review' },
-    { key: 'completed', label: 'Completed', count: tasks.filter((t) => !isOpen(t)).length, color: '#312e81', to: '/work?scope=team&done=1' },
-  ], [tasks])
 
   return (
     <>
@@ -106,8 +99,6 @@ export default function ManagerDesk() {
         <HeroKpi icon={ShieldAlert} label="Overdue" value={b.overdue.length} sub="Needs attention" tag="Today" tone="red" onClick={() => nav('/work?bucket=overdue&scope=team')} />
         <HeroKpi icon={ClipboardCheck} label="Review Queue" value={approvals.length} sub="Active engagements" tag="Today" tone="green" onClick={() => nav('/work/review')} />
       </div>
-
-      <StatusBoard className="mb" title="Status Board" subtitle="Where every team assignment currently stands" stages={stages} onSelect={(s) => nav(s.to)} />
 
       <div className="bento mb">
         <div className="s7">

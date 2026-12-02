@@ -1,6 +1,6 @@
 /* Partner dashboard: header clock and year picker, task table, capacity bars, billed vs collected chart */
-:root { --c-billed: #4f46e5; --c-collected: #0d9488; }
-:root[data-theme='dark'] { --c-billed: #818cf8; --c-collected: #2dd4bf; }
+:root { --c-billed: #2f63b8; --c-collected: #b57a12; }
+:root[data-theme='dark'] { --c-billed: #5b86d6; --c-collected: #c4862e; }
 
 .dash-when { gap: 16px; margin-top: 6px; color: var(--text-2); font-size: 13.5px; }
 .dash-fy .select { width: auto; padding-top: 5px; padding-bottom: 5px; }

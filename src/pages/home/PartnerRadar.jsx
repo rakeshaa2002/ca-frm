@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { LayoutGrid, RotateCcw, ListChecks, Users, ShieldAlert, TrendingUp, Wallet, ArrowRight, CalendarDays, Clock, ListTodo, FileSignature } from 'lucide-react'
 import { useDb, useSession, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, PageHeader, Empty, HeroKpi, StatusBoard } from '../../components/ui.jsx'
+import { Tile, Chip, Button, PageHeader, Empty, HeroKpi } from '../../components/ui.jsx'
 import { StackBar, Bar, Columns, Bento, resetBento } from '../../components/viz.jsx'
 import { receivables, leakage, entityName, clientMovement, filingYear, teamToday, teamLoad, pipelineValue, leadFunnel, taskActions, clientGrowth, clientRiskDependency, revenueYear, visibleTasks, todayBuckets } from '../../state/selectors.js'
 import { clientHealth, HEALTH_BAND } from '../../domain/practice.js'
@@ -161,13 +161,6 @@ export default function PartnerRadar() {
   const tasksAll = useMemo(() => visibleTasks(db, user), [db, user, version])
   const buckets = useMemo(() => todayBuckets(tasksAll, today), [tasksAll, today])
   const pendingCount = tasksAll.filter(isOpen).length
-  const stages = useMemo(() => [
-    { key: 'not_started', label: 'Not Started', count: tasksAll.filter((t) => t.status === 'not_started').length, color: '#818cf8', to: '/work?status=not_started' },
-    { key: 'in_progress', label: 'In Progress', count: tasksAll.filter((t) => ['in_progress', 'waiting_client', 'blocked', 'changes_requested'].includes(t.status)).length, color: '#6366f1', to: '/work?status=in_progress' },
-    { key: 'under_review', label: 'Under Review', count: tasksAll.filter((t) => t.status === 'ready_for_review' && t.chain?.[t.level] !== 'partner').length, color: '#4f46e5', to: '/work/review' },
-    { key: 'partner_review', label: 'Partner Review', count: tasksAll.filter((t) => (t.status === 'ready_for_review' && t.chain?.[t.level] === 'partner') || t.status === 'approved').length, color: '#4338ca', focus: true, to: '/work/review' },
-    { key: 'completed', label: 'Completed', count: tasksAll.filter((t) => !isOpen(t)).length, color: '#312e81', to: '/work?done=1' },
-  ], [tasksAll])
   const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
   return (
     <>
@@ -187,7 +180,6 @@ export default function PartnerRadar() {
         <HeroKpi icon={ShieldAlert} label="Overdue" value={buckets.overdue.length} sub="Needs attention" tag="Today" tone="red" onClick={() => nav('/work?bucket=overdue')} />
         <HeroKpi icon={FileSignature} label="Agreements" value={agreements.length} sub={agreementDue ? `${agreementDue} action${agreementDue === 1 ? '' : 's'} due` : 'All letters & retainers current'} tag="Today" tone="green" onClick={() => nav('/clients?tab=agreements')} />
       </div>
-      <StatusBoard className="mb" title="Status Board" subtitle="Where every assignment currently stands" stages={stages} onSelect={(s) => nav(s.to)} />
       <Bento id="partner5" tiles={tiles} editing={editing} />
     </>
   )

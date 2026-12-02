@@ -159,7 +159,7 @@ export const StatusBoard = ({ title = 'Status Board', subtitle = 'Where every as
               key={s.key || s.label}
               type="button"
               className={`sb-card ${s.focus ? 'is-focus' : ''}`}
-              style={{ '--sb-color': s.color || '#4f46e5' }}
+              style={{ '--sb-color': s.color || 'var(--accent)' }}
               onClick={() => onSelect?.(s)}
             >
               <span className="sb-topstrip" />
@@ -173,7 +173,7 @@ export const StatusBoard = ({ title = 'Status Board', subtitle = 'Where every as
       {sum > 0 && (
         <div className="sb-track" aria-hidden="true">
           {stages.filter((s) => Number(s.count) > 0).map((s) => (
-            <div key={s.key || s.label} className="sb-seg" style={{ width: `${(Number(s.count) / sum) * 100}%`, background: s.color || '#4f46e5' }} />
+            <div key={s.key || s.label} className="sb-seg" style={{ width: `${(Number(s.count) / sum) * 100}%`, background: s.color || 'var(--accent)' }} />
           ))}
         </div>
       )}
