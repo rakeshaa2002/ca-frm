@@ -19,15 +19,18 @@ import { seedTax } from './tax.js'
 import { seedPractice } from './practice.js'
 import { seedMovement } from './movement.js'
 import { seedHrms } from './hrms.js'
+import { seedEmployees } from './employees.js'
+import { seedLifecycle } from './lifecycle.js'
 import { seedApplicability } from './applicability.js'
 import { seedDocumentExtras } from './documents.js'
 import { seedMessages } from './messages.js'
 import { seedAgreements } from './agreements.js'
+import { seedEsign } from './esign.js'
 import { seedQueries } from './queries.js'
 import { seedTaxRecords } from './taxrecords.js'
 import { seedErp } from './erp.js'
 
-export const SEED_VERSION = 24
+export const SEED_VERSION = 27
 
 export function buildSeed(today = todayIso()) {
   const curFy = fyOf(today)
@@ -37,7 +40,7 @@ export function buildSeed(today = todayIso()) {
     meta: { version: SEED_VERSION, seededOn: today, createdAt: Date.now(), updatedAt: Date.now(), tenantId: 't_iyermenon' },
     firm: buildFirm(), users: buildUsers(today), holidays: buildHolidays(curFy), entities, firmEntity,
     engagements: [], obligations: [], tasks: [], docRequests: [], documents: [], docFolders: [], communications: [], notifications: [],
-    leads: [], spamLeads: [], invoices: [], extraWork: [], timesheets: [], attendance: [], attendanceCorrections: [], leaves: [], staffAssets: [],
+    leads: [], spamLeads: [], invoices: [], extraWork: [], timesheets: [], attendance: [], attendanceCorrections: [], leaves: [], staffAssets: [], employees: [], employeeDocs: [], performance: [],
     books: { settings: {}, accounts: [], journals: [], items: [], counters: {}, bank: {}, gst2b: {} },
     portalLinks: [], audit: [], webhooks: [], idempotency: {}, rateLimits: {}, supportGrants: [], backups: [], restoreDrills: [],
     handovers: [], conflicts: [], overrides: [], site: { pages: [] }, settings: {}, metricsHistory: [],
@@ -62,10 +65,13 @@ export function buildSeed(today = todayIso()) {
   seedPractice(db, { today })
   seedMovement(db, { today })
   seedHrms(db, { today })
+  seedEmployees(db, { today })
+  seedLifecycle(db, { today })
   seedApplicability(db, { today })
   seedDocumentExtras(db, { today })
   seedMessages(db)
   seedAgreements(db, { today })
+  seedEsign(db, { today })
   seedQueries(db, { today })
   seedTaxRecords(db, { today })
   seedErp(db, { today })

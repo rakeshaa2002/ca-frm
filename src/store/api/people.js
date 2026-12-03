@@ -1,7 +1,7 @@
 // People: attendance, leave, timesheets and the staff-exit handover (blueprint §11, §18 "Staff exit").
 import { fail } from '../../domain/errors.js'
 import { requirePerm, can, visibleEntityIds } from '../../domain/rbac.js'
-import { WORK_MODES, REQUEST_MODES, LATE_AFTER_MINUTES, requestFor } from '../../domain/hrms.js'
+import { WORK_MODES, REQUEST_MODES, LATE_AFTER_MINUTES, requestFor, EMPLOYEE_DOC_TYPES, EMPLOYMENT_TYPES, PERF_MAX } from '../../domain/hrms.js'
 import { reassign as doReassign, isOpen } from '../../domain/tasks.js'
 import { uid } from '../../lib/rng.js'
 import { diffDays, isoOfMs, msOf, addDays } from '../../lib/dates.js'
@@ -137,6 +137,8 @@ export function peopleApi(ctx) {
       return tx(actorId, 'leave.request', (d, u) => {
         if (!from || !to || to < from) fail('VALIDATION', 'Choose a valid date range')
         const days = diffDays(to, from) + 1
+        const kind = /earned/i.test(type) ? 'earned' : /sick/i.test(type) ? 'sick' : /casual/i.test(type) ? 'casual' : null
+        if (kind && u.leaveBalance && days > u.leaveBalance[kind]) fail('VALIDATION', `Only ${u.leaveBalance[kind]} ${kind} leave left — use unpaid leave for the rest`)
         const l = { id: uid('lv'), userId: u.id, type, from, to, days, reason: reason || '', status: 'pending', requestedAt: now() }
         d.leaves.unshift(l)
         notify(d, u.managerId || 'u_anitha', { type: 'leave', title: `Leave request — ${u.name}`, body: `${type}: ${from} → ${to} (${days} d)`, link: '/people/leave' })
@@ -151,7 +153,7 @@ export function peopleApi(ctx) {
         if (l.userId === u.id) fail('MAKER_CHECKER', 'You cannot approve your own leave')
         if (!isManagerOf(d, u, l.userId)) fail('FORBIDDEN', 'Only the reporting manager or HR can decide this leave')
         l.status = approve ? 'approved' : 'rejected'; l.decidedBy = u.id; l.decidedAt = now(); l.note = note
-        if (approve) { const p = userById(d, l.userId); const k = /earned/i.test(l.type) ? 'earned' : /sick/i.test(l.type) ? 'sick' : 'casual'; if (p.leaveBalance) p.leaveBalance[k] = Math.max(0, p.leaveBalance[k] - l.days) }
+        if (approve) { const p = userById(d, l.userId); const k = /earned/i.test(l.type) ? 'earned' : /sick/i.test(l.type) ? 'sick' : /casual/i.test(l.type) ? 'casual' : null; if (k && p.leaveBalance) p.leaveBalance[k] = Math.max(0, p.leaveBalance[k] - l.days) }
         notify(d, l.userId, { type: 'leave', title: `Leave ${l.status}`, body: `${l.type} ${l.from} → ${l.to}`, link: '/people/leave' })
         return done(l.status, { summary: `Leave ${l.status} for ${userById(d, l.userId).name} (${l.from} → ${l.to})` })
       })
@@ -240,6 +242,92 @@ export function peopleApi(ctx) {
         if (Object.values(h.checklist).some((v) => !v)) fail('VALIDATION', 'Complete the checklist before sign-off')
         h.signoff = { by: u.id, at: now() }; h.status = 'completed'
         return done(true, { summary: `Handover signed off for ${userById(d, h.userId).name}` })
+      })
+    },
+    // ── Employees module: master details, documents and performance updates ──
+    addEmployee(actorId, { userId, code, designation, department, managerId, employedOn, employment, status, notes } = {}) {
+      return tx(actorId, 'people.employee_add', (d, u) => {
+        requirePerm(u, 'people.manage', 'manage employee records')
+        if (!userId) fail('VALIDATION', 'Choose the staff member this employee record belongs to')
+        const emp = userById(d, userId)
+        if (['client', 'support'].includes(emp.role)) fail('VALIDATION', 'Employee records are for internal staff only')
+        const cleanCode = String(code || '').trim().toUpperCase() || `IM-${String(100 + (d.employees?.length || 0)).padStart(3, '0')}`
+        const cleanDesignation = String(designation || '').trim()
+        if (!cleanDesignation) fail('VALIDATION', 'Designation is required')
+        if (!EMPLOYMENT_TYPES.includes(employment)) fail('VALIDATION', 'Choose an employment type')
+        if ((d.employees || []).some((x) => x.userId === userId)) fail('DUPLICATE', 'An employee record already exists for this staff member')
+        const e = { id: uid('em'), userId, code: cleanCode, designation: cleanDesignation, department: String(department || '').trim(), managerId: managerId || '', employedOn: employedOn || '', employment, status: status || 'active', notes: String(notes || '').trim(), createdAt: now(), updatedAt: now() }
+        d.employees ||= []; d.employees.unshift(e)
+        return done(e.id, { target: { type: 'employee', id: e.id, label: `${e.code} · ${e.designation}` }, summary: `Added employee ${e.code} — ${e.designation} (${emp.name})`, before: null, after: { code: e.code, designation: e.designation, userId: e.userId } })
+      })
+    },
+    updateEmployee(actorId, id, patch = {}) {
+      return tx(actorId, 'people.employee_update', (d, u) => {
+        requirePerm(u, 'people.manage', 'update employee records')
+        d.employees ||= []
+        const e = d.employees.find((x) => x.id === id) || fail('NOT_FOUND', 'Employee not found')
+        const before = { code: e.code, designation: e.designation, department: e.department, managerId: e.managerId, employedOn: e.employedOn, employment: e.employment, status: e.status, notes: e.notes }
+        if ('designation' in patch) { const v = String(patch.designation || '').trim(); if (!v) fail('VALIDATION', 'Designation is required'); e.designation = v }
+        if ('department' in patch) e.department = String(patch.department || '').trim()
+        if ('managerId' in patch) { const m = patch.managerId || ''; if (m === e.userId) fail('VALIDATION', 'An employee cannot report to themselves'); e.managerId = m }
+        if ('employedOn' in patch) e.employedOn = patch.employedOn || ''
+        if ('employment' in patch) { if (!EMPLOYMENT_TYPES.includes(patch.employment)) fail('VALIDATION', 'Invalid employment type'); e.employment = patch.employment }
+        if ('status' in patch) { if (!['active', 'inactive'].includes(patch.status)) fail('VALIDATION', 'Invalid employee status'); e.status = patch.status }
+        if ('notes' in patch) e.notes = String(patch.notes || '').trim()
+        e.updatedAt = now()
+        const after = { code: e.code, designation: e.designation, department: e.department, managerId: e.managerId, employedOn: e.employedOn, employment: e.employment, status: e.status, notes: e.notes }
+        return done(true, { target: { type: 'employee', id: e.id, label: `${e.code} · ${e.designation}` }, summary: `Updated employee ${e.code} — ${e.designation}`, before, after })
+      })
+    },
+    addEmployeeDoc(actorId, { employeeId, type, title, number, issuedOn, expiryOn, status, note } = {}) {
+      return tx(actorId, 'people.empdoc_add', (d, u) => {
+        requirePerm(u, 'people.manage', 'manage employee documents')
+        const e = (d.employees || []).find((x) => x.id === employeeId) || fail('NOT_FOUND', 'Employee not found')
+        if (!EMPLOYEE_DOC_TYPES.some(([k]) => k === type)) fail('VALIDATION', 'Choose a valid document type')
+        const doc = { id: uid('ed'), employeeId, type, title: String(title || '').trim(), number: String(number || '').trim(), issuedOn: issuedOn || '', expiryOn: expiryOn || '', status: status || 'current', note: String(note || '').trim(), uploadedBy: u.id, uploadedAt: now() }
+        d.employeeDocs ||= []; d.employeeDocs.unshift(doc)
+        return done(doc.id, { target: { type: 'employee_doc', id: doc.id, label: doc.title }, summary: `Added ${doc.type.replace(/_/g, ' ')} for ${userById(d, e.userId).name}: ${doc.title}`, before: null, after: { ...doc } })
+      })
+    },
+    updateEmployeeDoc(actorId, id, patch = {}) {
+      return tx(actorId, 'people.empdoc_update', (d, u) => {
+        requirePerm(u, 'people.manage', 'update employee documents')
+        d.employeeDocs ||= []
+        const doc = d.employeeDocs.find((x) => x.id === id) || fail('NOT_FOUND', 'Employee document not found')
+        if ('title' in patch) doc.title = String(patch.title || '').trim()
+        if ('number' in patch) doc.number = String(patch.number || '').trim()
+        if ('issuedOn' in patch) doc.issuedOn = patch.issuedOn || ''
+        if ('expiryOn' in patch) doc.expiryOn = patch.expiryOn || ''
+        if ('status' in patch) doc.status = patch.status || 'current'
+        if ('note' in patch) doc.note = String(patch.note || '').trim()
+        doc.updatedAt = now()
+        return done(true, { target: { type: 'employee_doc', id: doc.id, label: doc.title }, summary: `Updated employee document ${doc.title}`, before: { ...doc }, after: { ...doc } })
+      })
+    },
+    addPerformance(actorId, { employeeId, period, productivity, rating, note, source } = {}) {
+      return tx(actorId, 'people.perf_add', (d, u) => {
+        requirePerm(u, 'appraisal.manage', 'update performance')
+        const e = (d.employees || []).find((x) => x.id === employeeId) || fail('NOT_FOUND', 'Employee not found')
+        const prod = Number(productivity)
+        if (!(prod >= 0 && prod <= PERF_MAX)) fail('VALIDATION', `Productivity must be between 0 and ${PERF_MAX}`)
+        const rec = { id: uid('pf'), employeeId, period: String(period || '').trim(), productivity: Math.round(prod * 10) / 10, rating: rating ? Number(rating) : null, note: String(note || '').trim(), source: source || 'manager', updatedBy: u.id, updatedAt: now() }
+        d.performance ||= []; d.performance.unshift(rec)
+        notify(d, e.userId, { type: 'review', title: `Performance update — ${userById(d, e.userId).name}`, body: `${rec.period} · productivity ${rec.productivity}${rec.rating ? ` · rated ${rec.rating}` : ''}${rec.note ? ` — ${rec.note}` : ''}`, link: '/people/employees' })
+        return done(rec.id, { target: { type: 'performance', id: rec.id, label: userById(d, e.userId).name }, summary: `Performance update for ${userById(d, e.userId).name}: productivity ${rec.productivity}` })
+      })
+    },
+    updatePerformance(actorId, id, patch = {}) {
+      return tx(actorId, 'people.perf_update', (d, u) => {
+        requirePerm(u, 'appraisal.manage', 'update performance')
+        const rec = (d.performance || []).find((x) => x.id === id) || fail('NOT_FOUND', 'Performance update not found')
+        const e = (d.employees || []).find((x) => x.id === rec.employeeId) || fail('NOT_FOUND', 'Employee not found')
+        if ('productivity' in patch) { const prod = Number(patch.productivity); if (!(prod >= 0 && prod <= PERF_MAX)) fail('VALIDATION', `Productivity must be between 0 and ${PERF_MAX}`); rec.productivity = Math.round(prod * 10) / 10 }
+        if ('rating' in patch) rec.rating = patch.rating ? Number(patch.rating) : null
+        if ('period' in patch) rec.period = String(patch.period || '').trim()
+        if ('source' in patch) rec.source = patch.source || 'manager'
+        if ('note' in patch) rec.note = String(patch.note || '').trim()
+        rec.updatedAt = now(); rec.updatedBy = u.id
+        return done(true, { target: { type: 'performance', id: rec.id, label: userById(d, e.userId).name }, summary: `Performance update for ${userById(d, e.userId).name}: productivity ${rec.productivity}` })
       })
     },
     lastSeen: (d, userId) => isoOfMs(d.attendance.filter((a) => a.userId === userId && a.in).map((a) => a.in).sort().pop() || now()),

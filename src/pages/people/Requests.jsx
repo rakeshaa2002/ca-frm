@@ -11,7 +11,7 @@ import { isOpen } from '../../domain/tasks.js'
 import { userName } from '../../state/selectors.js'
 import { fmtShort, addDays, diffDays, isSunday } from '../../lib/dates.js'
 
-const LEAVE_TYPES = ['Casual leave', 'Earned leave', 'Sick leave', 'Exam leave (articles)']
+const LEAVE_TYPES = ['Casual leave', 'Earned leave', 'Sick leave', 'Exam leave (articles)', 'Unpaid leave']
 const range = (from, to) => (from === to ? fmtShort(from) : `${fmtShort(from)} → ${fmtShort(to)}`)
 export const StatusChip = ({ status }) => <Chip tone={status === 'approved' ? 'ok' : status === 'rejected' ? 'bad' : 'warn'}>{status}</Chip>
 
@@ -74,6 +74,7 @@ function NewRequest() {
 export default function Requests() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
   const [rej, setRej] = useState(null)
+  const [back, setBack] = useState(null)
   const queue = requestsToApprove(db, user)
   const mine = myRequests(db, user.id)
   const away = [
@@ -91,6 +92,7 @@ export default function Requests() {
             <div key={r.id} className="list-item top"><Avatar name={userName(db, r.userId)} size={26} />
               <div className="grow small"><b>{userName(db, r.userId)}</b> — {r.type}, {r.when}<div className="tiny muted">{r.detail}</div>{deadlines.length > 0 && <div className="tiny" style={{ color: 'var(--warn)' }}>Deadlines in this window: {deadlines.join(' · ')} — reassign before approving</div>}</div>
               <Button size="sm" variant="primary" icon={Check} onClick={() => decide(r, true)}>Approve</Button>
+              <Button size="sm" onClick={() => setBack(r)}>Return</Button>
               <Button size="sm" icon={X} onClick={() => (r.kind === 'fix' ? decide(r, false) : setRej(r))}>Reject</Button>
             </div>
           )
@@ -101,6 +103,7 @@ export default function Requests() {
         <Tile title="Away from office">{away.length ? away.map((r) => <div key={r.id} className="list-item small"><Avatar name={userName(db, r.userId)} size={22} /><span className="grow"><b>{userName(db, r.userId)}</b></span><Chip tone={r.tone}>{r.label}</Chip><span className="tiny muted">{r.from <= today ? 'Today' : ''} {range(r.from, r.to)}</span></div>) : <Empty title="Everyone is in the office" />}</Tile>
       </div>
       <Tile title="My requests" pad={false}>{mine.length ? <div className="table-wrap"><table className="table dense"><thead><tr><th>Request</th><th>When</th><th>Details</th><th>Status</th><th>Decided by</th></tr></thead><tbody>{mine.map((r) => <tr key={r.id}><td className="small nowrap">{r.type}</td><td className="small nowrap">{r.when}</td><td className="small muted">{r.detail}</td><td><StatusChip status={r.status} /></td><td className="small">{r.decidedBy ? userName(db, r.decidedBy) : '—'}{r.note && r.kind !== 'fix' ? ` · ${r.note}` : ''}</td></tr>)}</tbody></table></div> : <Empty title="No requests yet" />}</Tile>
+      {back && <Confirm title={`Return ${back.type.toLowerCase()} to ${userName(db, back.userId)}?`} body="Say what to change — they can send a new request." input={{ label: 'Note', required: true }} confirmLabel="Return" onClose={() => setBack(null)} onConfirm={(note) => { run(() => api.hrlife.returnRequest(back.kind, back.id, note), 'Returned'); setBack(null) }} />}
       {rej && <Confirm title={`Reject ${rej.type.toLowerCase()} for ${userName(db, rej.userId)}?`} body="Add a short note — the employee sees it." input={{ label: 'Reason', placeholder: 'e.g. Needed in office for the filing' }} confirmLabel="Reject" tone="danger" onClose={() => setRej(null)} onConfirm={(note) => { decide(rej, false, note || ''); setRej(null) }} />}
     </div>
   )

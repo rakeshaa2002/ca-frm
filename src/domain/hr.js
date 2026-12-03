@@ -16,13 +16,19 @@ export function workingDaysIn(db, month) {
 export function overtimeFor(db, userId, month) {
   const R = PAYROLL_RULES; let hours = 0; const days = []
   for (const a of db.attendance.filter((x) => x.userId === userId && x.date.startsWith(month) && x.in && x.out)) {
-    const h = (a.out - a.in) / 3600000
+    const h = (a.out - a.in - (a.breaks || []).reduce((s, b) => s + (b.to ? b.to - b.from : 0), 0)) / 3600000
     if (h > R.standardHours + 0.25) { const ot = Math.min(R.otCapPerDay, Math.round((h - R.standardHours) * 4) / 4); hours += ot; days.push({ date: a.date, hours: ot }) }
   }
   return { hours: Math.round(hours * 100) / 100, days }
 }
+// Loss-of-pay days: marked absent, plus working days of approved unpaid leave.
 export function lopDays(db, userId, month) {
-  return db.attendance.filter((x) => x.userId === userId && x.date.startsWith(month) && x.status === 'absent').length
+  const days = new Set(db.attendance.filter((x) => x.userId === userId && x.date.startsWith(month) && x.status === 'absent').map((x) => x.date))
+  for (const l of db.leaves || []) {
+    if (l.userId !== userId || l.status !== 'approved' || l.type !== 'Unpaid leave') continue
+    for (let d = l.from; d <= l.to; d = addDays(d, 1)) if (d.startsWith(month) && !isSunday(d) && !db.holidays.some((h) => h.date === d)) days.add(d)
+  }
+  return days.size
 }
 
 export function payslip(db, user, month, { incentive = 0 } = {}) {
@@ -47,14 +53,19 @@ export function payslip(db, user, month, { incentive = 0 } = {}) {
   const pt = gross >= R.ptThreshold ? (month.endsWith('-02') ? R.ptFeb : R.pt) : 0
   const annual = computeTax({ income: { salary: (fixed + otPay) * 12 + Math.round(incentive) }, deductions: {}, taxesPaid: {} }, 'Individual', 'new').total
   const tds = Math.round(annual / 12)
-  const deductions = pf + esi + pt + tds
-  return { userId: user.id, name: user.name, month, workingDays: wd, lop, earnings: { basic, hra, special, overtime: otPay, incentive: Math.round(incentive), lopDeduction: -lopAmt }, otHours: ot.hours, gross, deductions: { pf, esi, pt, tds }, totalDeductions: deductions, net: gross - deductions, employer: { pf: erPf, esi: erEsi }, ctcMonthly: Math.round(monthly) }
+  // salary advances are recovered in instalments, never below zero pay
+  const owed = (db.advances || []).filter((a) => a.userId === user.id && a.from <= month).reduce((s2, a) => s2 + Math.min(a.monthly, a.amount - a.recovered), 0)
+  const advance = Math.max(0, Math.min(owed, gross - pf - esi - pt - tds))
+  const deductions = pf + esi + pt + tds + advance
+  return { userId: user.id, name: user.name, month, workingDays: wd, lop, earnings: { basic, hra, special, overtime: otPay, incentive: Math.round(incentive), lopDeduction: -lopAmt }, otHours: ot.hours, gross, deductions: { pf, esi, pt, tds, ...(advance ? { advance } : {}) }, totalDeductions: deductions, net: gross - deductions, employer: { pf: erPf, esi: erEsi }, ctcMonthly: Math.round(monthly) }
 }
 export function runPayroll(db, month, incentives = {}) {
-  const staff = db.users.filter((u) => !['client', 'support'].includes(u.role) && u.active !== false && db.salaries?.[u.id])
+  // articles are paid a stipend in its own run
+  const articles = new Set((db.articles || []).filter((a) => a.status === 'active').map((a) => a.userId))
+  const staff = db.users.filter((u) => !['client', 'support'].includes(u.role) && u.active !== false && db.salaries?.[u.id] && !articles.has(u.id))
   const lines = staff.map((u) => payslip(db, u, month, { incentive: incentives[u.id] || 0 })).filter(Boolean)
   const sum = (f) => lines.reduce((s, l) => s + f(l), 0)
-  return { month, label: fmtMonth(month), lines, totals: { gross: sum((l) => l.gross), net: sum((l) => l.net), pf: sum((l) => l.deductions.pf + l.employer.pf), esi: sum((l) => l.deductions.esi + l.employer.esi), pt: sum((l) => l.deductions.pt), tds: sum((l) => l.deductions.tds), employer: sum((l) => l.employer.pf + l.employer.esi), ot: sum((l) => l.earnings.overtime) } }
+  return { month, label: fmtMonth(month), lines, totals: { gross: sum((l) => l.gross), net: sum((l) => l.net), pf: sum((l) => l.deductions.pf + l.employer.pf), esi: sum((l) => l.deductions.esi + l.employer.esi), pt: sum((l) => l.deductions.pt), tds: sum((l) => l.deductions.tds), employer: sum((l) => l.employer.pf + l.employer.esi), ot: sum((l) => l.earnings.overtime), advance: sum((l) => l.deductions.advance || 0) } }
 }
 
 // QR attendance: a rotating token per 10-minute slot (shown on the office screen) — scanning proves presence.

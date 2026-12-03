@@ -8,6 +8,7 @@ import { Tile, Chip, Button, Confirm, Empty, Field, Modal, Seg } from '../../com
 import CountBox from '../../components/CountBox.jsx'
 import Reveal from '../../components/Reveal.jsx'
 import RowMenu from '../../components/RowMenu.jsx'
+import { InfoBox, useSelection, SelectBar, usePaged } from './tabs/kit.jsx'
 import { can } from '../../domain/rbac.js'
 import { OB_LABEL } from '../../domain/compliance.js'
 import { CUSTOM, TAX_GROUPS, fyOfKey, formPeriods, itrForm, taxForms, taxSummary } from '../../domain/taxrecords.js'
@@ -17,18 +18,13 @@ import { fmtDate, fyOf, isoOfMs, prevFy, relDays } from '../../lib/dates.js'
 import { stateName } from '../../lib/validate.js'
 import '../../styles/dashboard.css'
 
-const PAGE = 15
+const PAGE = 8
 const DEADLINES = 6
 const TABS = { all: 'All', it: 'IT', gst: 'GST', tds: 'TDS', other: 'Other' }
 const STATE = { filed: ['Filed', 'ok'], overdue: ['Overdue', 'bad'], pending: ['Not filed yet', 'warn'] }
 const GST_FREQ = { monthly: 'Monthly', qrmp: 'Quarterly (QRMP)' }
 const KIND = { filed: ['As filed', 'ok'], draft: ['Draft, not filed', 'warn'], projection: ['Projection', 'info'] }
 const stateOf = (r) => (r.filed ? 'filed' : r.overdue ? 'overdue' : 'pending')
-
-// A box that only shows information. The ones that filter the table below use CountBox.
-const InfoBox = ({ icon: I, label, sub, children }) => (
-  <div className="kpi cw-box tx-info"><span className="row sb"><span className="l">{label}</span><I size={15} className="faint" /></span><span className="v">{children}</span><span className="tiny muted">{sub}</span></div>
-)
 
 function RecordForm({ entity, record, fyLabel, onClose, onSaved }) {
   const { db } = useDb(); const today = useToday(); const api = useApi(); const run = useRun()
@@ -75,11 +71,13 @@ function RecordForm({ entity, record, fyLabel, onClose, onSaved }) {
 
 function Filings({ entity, rows, years, group, fy, onGroup, onYear, onShow }) {
   const { db } = useDb(); const { user } = useSession(); const api = useApi(); const run = useRun(); const toast = useToast(); const nav = useNavigate()
-  const [limit, setLimit] = useState(PAGE); const [form, setForm] = useState(null); const [removing, setRemoving] = useState(null)
+  const [form, setForm] = useState(null); const [removing, setRemoving] = useState(null)
   const add = can(user, 'tasks.file'); const compliance = can(user, 'compliance.view'); const files = can(user, 'documents.view')
   const work = ['tasks.view_all', 'tasks.view_team', 'tasks.view_own'].some((p) => can(user, p))
   const inYear = rows.filter((r) => fy === 'all' || r.fy.label === fy)
   const list = inYear.filter((r) => group === 'all' || r.group === group)
+  const { shown, pager, reset } = usePaged(list, PAGE, 'records')
+  const sel = useSelection(shown)
   const copy = async (ack) => { try { await navigator.clipboard.writeText(ack); toast('Acknowledgement number copied', 'ok') } catch { toast('Could not copy. Select the number and copy it', 'bad') } }
   const items = (r) => {
     const doc = files ? ackDoc(db, r) : null
@@ -97,22 +95,23 @@ function Filings({ entity, rows, years, group, fy, onGroup, onYear, onShow }) {
     <Tile pad={false} className="tx-filings">
       <div className="row wrap" style={{ padding: '12px 16px', gap: 10 }}>
         <b style={{ fontSize: 15 }} className="tx-title">Tax filings ({list.length})</b><span className="grow" />
-        <select className="select" style={{ width: 'auto' }} aria-label="Year of the returns" value={fy} onChange={(e) => { onYear(e.target.value); setLimit(PAGE) }}>{years.map((y) => <option key={y}>{y}</option>)}<option value="all">All years</option></select>
+        <select className="select" style={{ width: 'auto' }} aria-label="Year of the returns" value={fy} onChange={(e) => { onYear(e.target.value); reset(); sel.clear() }}>{years.map((y) => <option key={y}>{y}</option>)}<option value="all">All years</option></select>
         {add && <Button variant="primary" icon={Plus} onClick={() => setForm({})}>Add record</Button>}
       </div>
-      <div className="x-scroll" style={{ padding: '0 16px 12px' }}><Seg value={group} onChange={(g) => { onGroup(g); setLimit(PAGE) }} options={Object.entries(TABS).map(([k, l]) => [k, `${l} (${inYear.filter((r) => k === 'all' || r.group === k).length})`])} /></div>
+      <div className="x-scroll" style={{ padding: '0 16px 12px' }}><Seg value={group} onChange={(g) => { onGroup(g); reset(); sel.clear() }} options={Object.entries(TABS).map(([k, l]) => [k, `${l} (${inYear.filter((r) => k === 'all' || r.group === k).length})`])} /></div>
+      <SelectBar sel={sel} file={`tax-records-${entity.id}.csv`} header={['Return', 'Period', 'Due date', 'Filed on', 'Acknowledgement no.', 'Status']} row={(r) => [r.name, r.period, r.due || '', r.filedOn || '', r.ackNo || '', STATE[stateOf(r)][0]]} />
       {!list.length ? <Empty icon={FileText} title="No returns here">{rows.length ? 'Try another tab or year.' : 'Returns show here from Compliance, or when you add a record.'}</Empty> : (
         <div className="table-wrap"><table className="table dense aq-table tx-table">
-          <thead><tr><th>Return / form</th><th>Period</th><th>Due date</th><th>Filed on</th><th><span className="tx-long">Acknowledgement no.</span><span className="tx-short">Ack. no.</span></th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>{list.slice(0, limit).map((r) => {
+          <thead><tr><th>{sel.head}</th><th>Return / form</th><th>Period</th><th>Due date</th><th>Filed on / ack. no.</th><th>Status</th><th /></tr></thead>
+          <tbody>{shown.map((r) => {
             const [label, tone] = r.filed ? STATE.filed : r.overdue ? STATE.overdue : OB_LABEL[r.state] || STATE.pending
             return (
               <tr key={r.id}>
+                <td>{sel.box(r.id, `${r.name} ${r.period}`)}</td>
                 <td className="small"><b>{r.name}</b>{r.sub && <div className="tiny muted">{r.sub}</div>}{r.gstin && entity.gstins.length > 1 && <div className="tiny faint mono">{maskGstin(r.gstin)}</div>}</td>
                 <td className="small">{r.period}</td>
                 <td className="small nowrap">{fmtDate(r.due)}</td>
-                <td className="small nowrap">{fmtDate(r.filedOn)}{r.late && <div className="tiny" style={{ color: 'var(--bad)' }}>filed late</div>}</td>
-                <td className="mono tiny tx-ack">{r.ackNo || '—'}</td>
+                <td className="small nowrap">{fmtDate(r.filedOn)}{r.late && <div className="tiny" style={{ color: 'var(--bad)' }}>filed late</div>}{r.ackNo && <div className="mono tiny faint tx-ack">{r.ackNo}</div>}</td>
                 <td><Chip tone={tone} dot>{label}</Chip>{r.note && <div className="tiny muted">{r.note}</div>}</td>
                 <td><RowMenu label={`Actions for ${r.name} ${r.period}`} items={items(r)} /></td>
               </tr>
@@ -120,7 +119,7 @@ function Filings({ entity, rows, years, group, fy, onGroup, onYear, onShow }) {
           })}</tbody>
         </table></div>
       )}
-      {list.length > limit && <div style={{ padding: '10px 16px' }}><Button size="sm" onClick={() => setLimit((x) => x + PAGE)}>Show {Math.min(PAGE, list.length - limit)} more</Button></div>}
+      {pager}
       {form && <RecordForm entity={entity} record={form.record} fyLabel={fy} onClose={() => setForm(null)} onSaved={(label) => { setForm(null); onShow({ group: '', fy: label }) }} />}
       {removing && <Confirm title="Remove this tax record?" tone="danger" confirmLabel="Remove" body={<span className="small">{removing.name}, {removing.period}. The activity log keeps a record of it.</span>} onClose={() => setRemoving(null)} onConfirm={() => { if (run(() => api.tax.removeTaxRecord(removing.id), 'Record removed')) setRemoving(null) }} />}
     </Tile>
@@ -182,23 +181,20 @@ export default function TaxRecords({ entity }) {
   const docs = can(user, 'documents.view') ? keyTaxDocs(db, entity.id) : null
   const itrState = itr && STATE[stateOf(itr)]
   return (
-    <div className="col gap-l">
-      <div className="cw-boxes five tx-boxes">
-        <InfoBox icon={UserRound} label="Tax profile" sub={[itrForm(entity), entity.tan && 'deducts TDS'].filter(Boolean).join(' · ')}>{entity.type}</InfoBox>
-        <InfoBox icon={IdCard} label="PAN" sub="Permanent account number"><Reveal entityId={entity.id} field="pan" masked={maskPan(entity.pan)} /></InfoBox>
-        <InfoBox icon={MapPin} label="GSTIN" sub={main ? `${stateName(main.stateCode)} · ${GST_FREQ[main.frequency] || main.frequency}${more ? ` · +${more} more` : ''}` : 'No GST registration'}>{main ? <Reveal entityId={entity.id} field="gstin" masked={maskGstin(main.gstin)} /> : 'Not registered'}</InfoBox>
+    <div className="cl-col">
+      <div className="cl-boxes n5 tx-boxes">
+        <InfoBox icon={UserRound} label="Tax profile" sub={[itrForm(entity), entity.tan && 'deducts TDS'].filter(Boolean).join(' · ')} value={entity.type} />
+        <InfoBox icon={IdCard} label="PAN" sub="Permanent account number" value={<Reveal entityId={entity.id} field="pan" masked={maskPan(entity.pan)} />} />
+        <InfoBox icon={MapPin} label="GSTIN" sub={main ? `${stateName(main.stateCode)} · ${GST_FREQ[main.frequency] || main.frequency}${more ? ` · +${more} more` : ''}` : 'No GST registration'} value={main ? <Reveal entityId={entity.id} field="gstin" masked={maskGstin(main.gstin)} /> : 'Not registered'} />
         {itr ? <CountBox icon={FileCheck2} label={`ITR status (${itr.fy.label})`} value={itrState[0]} tone={itrState[1]} sub={itr.filed ? `filed on ${fmtDate(itr.filedOn)}` : itr.due ? `due ${fmtDate(itr.due)}` : ''} on={group === 'it' && fy === itr.fy.label} onClick={() => set({ group: 'it', fy: itr.fy.label })} />
-          : <InfoBox icon={FileCheck2} label="ITR status" sub="No income tax return yet">—</InfoBox>}
+          : <InfoBox icon={FileCheck2} label="ITR status" sub="No income tax return yet" value="—" />}
         {gst ? <CountBox icon={Percent} label={`GST status (${gst.period})`} value={STATE[gst.state][0]} tone={STATE[gst.state][1]} sub={gst.returns.every((r) => r.filed) ? gst.returns.map((r) => r.name).join(', ') : `to file: ${gst.returns.filter((r) => !r.filed).map((r) => r.name).join(', ')}`} on={group === 'gst' && fy === gst.fy.label} onClick={() => set({ group: 'gst', fy: gst.fy.label })} />
-          : <InfoBox icon={Percent} label="GST status" sub="No GST returns">—</InfoBox>}
+          : <InfoBox icon={Percent} label="GST status" sub="No GST returns" value="—" />}
       </div>
 
+      <div className="cl-split">
+        <div className="cl-col">
       <Filings entity={entity} rows={rows} years={years} group={group} fy={fy} onGroup={(g) => set({ group: g === 'all' ? '' : g })} onYear={(y) => set({ fy: y === thisYear ? '' : y })} onShow={set} />
-
-      <div className="tx-split">
-        <Summary entity={entity} year={sp.get('sum')} onYear={(y) => set({ sum: y })} />
-        <Deadlines rows={rows} entity={entity} />
-      </div>
 
       {docs && <Tile title="Key tax documents" className="tx-docs" action={<Button size="sm" icon={FolderOpen} onClick={() => nav(`/documents?entity=${entity.id}`)}>View all documents</Button>}>
         {!docs.length ? <Empty icon={FileText} title="No tax documents yet" /> : <div className="tx-doc-grid">{docs.map((d) => (
@@ -207,6 +203,12 @@ export default function TaxRecords({ entity }) {
           </button>
         ))}</div>}
       </Tile>}
+        </div>
+        <div className="cl-col">
+          <Summary entity={entity} year={sp.get('sum')} onYear={(y) => set({ sum: y })} />
+          <Deadlines rows={rows} entity={entity} />
+        </div>
+      </div>
     </div>
   )
 }

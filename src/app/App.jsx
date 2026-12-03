@@ -22,6 +22,7 @@ const ItrRecord = lazyPage(() => import('../pages/compliance/Tax.jsx').then((m) 
 const AccountingHome = lazyPage(() => import('../pages/accounting/AccountingHome.jsx'))
 const Books = lazyPage(() => import('../pages/accounting/Books.jsx'))
 const Documents = lazyPage(() => import('../pages/documents/Documents.jsx'))
+const ESign = lazyPage(() => import('../pages/esign/ESign.jsx'))
 const Queries = lazyPage(() => import('../pages/queries/Queries.jsx'))
 const Billing = lazyPage(() => import('../pages/billing/Billing.jsx'))
 const People = lazyPage(() => import('../pages/people/People.jsx'))
@@ -78,6 +79,7 @@ export default function App() {
               <Route path="billing" element={<Billing />} />
               <Route path="agreements" element={<Navigate to="/clients?tab=agreements" replace />} />
               <Route path="queries" element={<Queries />} />
+              <Route path="esign" element={<ESign />} />
               <Route path="people/*" element={<People />} />
               <Route path="reports" element={<Reports />} />
               <Route path="settings/*" element={<Settings />} />

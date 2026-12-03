@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Sparkles, MessageCircleQuestion } from 'lucide-react'
+import { LayoutDashboard, Megaphone, Building2, ListTodo, CalendarClock, Calculator, FolderOpen, Receipt, UsersRound, ChartNoAxesCombined, Settings, Search, Bell, Moon, Sun, Mic, PanelLeftClose, PanelLeft, Menu, LogOut, ExternalLink, RefreshCw, LifeBuoy, MessagesSquare, Library, Sparkles, MessageCircleQuestion, PenLine } from 'lucide-react'
 import { useApi, useDb, useSession, useToast, useToday } from '../store/hooks.js'
 import { resetDemo } from '../store/index.js'
 import { can, ROLES, STAFF_ROLES } from '../domain/rbac.js'
@@ -31,6 +31,7 @@ export function navFor(user) {
     { to: '/billing', label: 'Billing', icon: Receipt, show: can(user, 'billing.view') },
     { to: '/comms', label: 'Communication', icon: MessagesSquare, show: can(user, 'comms.view') || can(user, 'chat.use'), key: 'comms' },
     { to: '/queries', label: 'Queries', icon: MessageCircleQuestion, show: can(user, 'comms.view') },
+    { to: '/esign', label: 'E-Signature', icon: PenLine, show: can(user, 'esign.use') },
     { to: '/knowledge', label: 'Knowledge', icon: Library, show: can(user, 'knowledge.view') },
     { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined, show: can(user, 'reports.view') },
     { to: '/settings', label: 'Settings', icon: Settings, show: can(user, 'settings.users') || can(user, 'audit.view') },

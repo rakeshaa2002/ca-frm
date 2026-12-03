@@ -2,12 +2,15 @@
 // Agreements menu) and for one client (the client page). Yearly engagement letters are part of the same list.
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Search, Plus, FileSignature, CheckCircle2, Paperclip, Send } from 'lucide-react'
+import { Search, Plus, FileSignature, CheckCircle2, Paperclip, Send, FileText, Clock, CalendarDays, AlertTriangle, IndianRupee, RefreshCw, Handshake, ExternalLink } from 'lucide-react'
 import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.js'
 import { PageHeader, Tile, Chip, Button, Confirm, Empty, Field, Modal, Seg } from '../../components/ui.jsx'
 import { can, visibleEntityIds } from '../../domain/rbac.js'
 import { AGREEMENT_STATUS, AGREEMENT_TYPES, LETTER, RENEW_DAYS, agreementActions, agreementRows, nextRenewal, renewalDates } from '../../domain/agreements.js'
-import { entityName, isFormer, userName } from '../../state/selectors.js'
+import { annualFee, entityName, isFormer, userName } from '../../state/selectors.js'
+import CountBox from '../../components/CountBox.jsx'
+import RowMenu from '../../components/RowMenu.jsx'
+import { Boxes, InfoBox, Panel, Donut, KeyLines, useSelection, SelectBar } from '../clients/tabs/kit.jsx'
 import { inr } from '../../lib/format.js'
 import { addDays, addMonths, fmtDate, fmtDateTime, fyOf, isoOfMs, nextFy, relDays } from '../../lib/dates.js'
 import '../../styles/dashboard.css'
@@ -112,8 +115,18 @@ export function AgreementList({ entity }) {
     if (x.kind === 'sign') return <Button size="xs" variant="primary" onClick={() => setForm({ row: x.row, sign: true })}>Mark signed</Button>
     return <><Button size="xs" variant="primary" onClick={() => setForm({ row: x.row, renew: true })}>Renew</Button><Button size="xs" onClick={() => run(() => api.practice.skipRenewal(x.row.id), 'Marked: will not be renewed')}>Don’t renew</Button></>
   }
-  return (
-    <div className="col gap-l">
+  const sel = useSelection(rows.slice(0, limit))
+  const openRow = (r) => (r.letter ? () => setLetterId(r.id) : manage ? () => setForm({ row: r }) : null)
+  // the client page also shows the counts, a summary and the key details of this client
+  const services = entity ? db.engagements.filter((g) => g.entityId === entity.id && g.status === 'active') : []
+  const nextDate = actions[0]?.date || coming?.date || null
+  const items = (r) => [
+    openRow(r) && { label: 'Open', icon: ExternalLink, onClick: openRow(r) },
+    files && r.agreement?.docId && { label: 'View signed copy', icon: Paperclip, onClick: () => nav(`/documents?doc=${r.agreement.docId}`) },
+    manage && r.agreement?.signedOn && r.agreement.end && !r.successor && { label: 'Renew', icon: RefreshCw, onClick: () => setForm({ row: r, renew: true }) },
+  ].filter(Boolean)
+  const main = (
+    <>
       <Tile pad={false}>
         <div className="row wrap" style={{ padding: '12px 16px', gap: 10 }}>
           <b style={{ fontSize: 15 }} className="ag-title">Agreements ({rows.length})</b>
@@ -122,11 +135,13 @@ export function AgreementList({ entity }) {
           {manage && <Button variant="primary" icon={Plus} onClick={() => setForm({})}>Agreement</Button>}
         </div>
         <div className="x-scroll" style={{ padding: '0 16px 12px' }}><Seg value={show} onChange={set} options={tabs.map(([k, l]) => [k, `${l} (${n(k)})`])} /></div>
+        {entity && <SelectBar sel={sel} file={`agreements-${entity.id}-${today}.csv`} header={['Agreement', 'Type', 'Period', 'Start date', 'End date', 'Status']} row={(r) => [r.name, r.type, r.period, r.start, r.end || '', AGREEMENT_STATUS[r.status][0]]} />}
         {!rows.length ? <Empty icon={FileSignature} title="No agreements here">{base.length ? 'Try another tab.' : words.length ? 'Try another search.' : 'See the upcoming actions below.'}</Empty> : (
           <div className="table-wrap"><table className="table dense aq-table">
-            <thead><tr><th>Agreement name</th><th>Type</th><th>Period</th><th>Start date</th><th>End date</th><th>Status</th></tr></thead>
-            <tbody>{rows.slice(0, limit).map((r) => { const [label, tone] = AGREEMENT_STATUS[r.status]; const doc = files && r.agreement?.docId; const open = r.letter ? () => setLetterId(r.id) : manage ? () => setForm({ row: r }) : null; return (
+            <thead><tr>{entity && <th>{sel.head}</th>}<th>Agreement name</th><th>Type</th><th>Period</th><th>Start date</th><th>End date</th><th>Status</th>{entity && <th />}</tr></thead>
+            <tbody>{rows.slice(0, limit).map((r) => { const [label, tone] = AGREEMENT_STATUS[r.status]; const doc = files && r.agreement?.docId; const open = openRow(r); return (
               <tr key={r.id}>
+                {entity && <td>{sel.box(r.id, r.name)}</td>}
                 <td className="small">{open ? <button type="button" className="df-name" onClick={open}>{r.name}</button> : <b>{r.name}</b>}
                   {(!entity || doc) && <div className="tiny muted">{!entity && entityName(db, r.entityId)}{!entity && doc ? ' · ' : ''}{doc && <button type="button" className="df-name aq-file" onClick={() => nav(`/documents?doc=${doc}`)}><Paperclip size={11} /> Signed copy</button>}</div>}</td>
                 <td className="small">{r.type}</td>
@@ -134,6 +149,7 @@ export function AgreementList({ entity }) {
                 <td className="small nowrap">{fmtDate(r.start)}</td>
                 <td className="small nowrap">{fmtDate(r.end)}{r.status === 'expiring' && <div className="tiny muted">{relDays(r.end, today)}</div>}</td>
                 <td><Chip tone={tone} dot>{label}</Chip>{r.note && <div className="tiny muted">{r.note}</div>}</td>
+                {entity && <td><RowMenu label={`Actions for ${r.name}`} items={items(r)} /></td>}
               </tr>
             ) })}</tbody>
           </table></div>
@@ -154,6 +170,31 @@ export function AgreementList({ entity }) {
         {actions.length > actLimit && <div style={{ padding: '10px 16px' }}><Button size="sm" onClick={() => setActLimit((v) => v + PAGE)}>Show {Math.min(PAGE, actions.length - actLimit)} more</Button></div>}
         {coming && <div className="small muted aq-next">Next after these: {coming.count} agreement{coming.count === 1 ? '' : 's'} end{coming.count === 1 ? 's' : ''} on {fmtDate(coming.date)}. Renewal starts showing here {RENEW_DAYS} days before.</div>}
       </Tile>
+    </>
+  )
+  return (
+    <div className={entity ? 'cl-col' : 'col gap-l'}>
+      {!entity ? main : <>
+        <Boxes n={5}>
+          <CountBox icon={FileText} label="Total agreements" value={n('all')} on={show === 'all'} onClick={() => set('all')} />
+          <CountBox icon={CheckCircle2} label="Active" value={n('active')} on={show === 'active'} onClick={() => set('active')} />
+          <CountBox icon={Clock} label={`Expiring (${RENEW_DAYS} days)`} value={n('expiring')} tone={n('expiring') ? 'warn' : undefined} on={show === 'expiring'} onClick={() => set('expiring')} />
+          <InfoBox icon={CalendarDays} label="Next action date" value={nextDate ? fmtDate(nextDate) : '—'} />
+          <InfoBox icon={AlertTriangle} label="Action required" value={actions.length} tone={actions.length ? 'bad' : undefined} />
+        </Boxes>
+        <div className="cl-split">
+          <div className="cl-col">{main}</div>
+          <div className="cl-col">
+            <Panel title="Agreement summary"><Donut center={n('all')} label="total" parts={[{ label: 'Active', value: n('active'), tone: 'ok' }, { label: 'Expiring', value: n('expiring'), tone: 'warn' }, { label: 'Expired', value: n('expired'), tone: 'bad' }, { label: 'Other', value: n('all') - n('active') - n('expiring') - n('expired'), tone: 'neutral' }]} /></Panel>
+            <Panel title="Key details"><KeyLines lines={[
+              [Handshake, 'Period', fyOf(today).label],
+              [IndianRupee, 'Annual fee', inr(services.reduce((s, g) => s + annualFee(g), 0))],
+              [RefreshCw, 'Billing terms', [...new Set(services.map((g) => g.billingTerms).filter(Boolean))].join(', ') || '—'],
+              [CalendarDays, 'Next action', nextDate ? fmtDate(nextDate) : '—'],
+            ]} /></Panel>
+          </div>
+        </div>
+      </>}
 
       {form && <AgreementForm key={form.renew ? 'renew' : 'form'} entity={entity} entities={entities} {...form} onClose={() => setForm(null)} onSaved={() => setForm(null)} onRenew={() => setForm({ row: form.row, renew: true })} onLetter={(id) => { setForm(null); setLetterId(id) }} />}
       {letter && <LetterView letter={letter} manage={manage} onOpen={setLetterId} onClose={() => setLetterId(null)} />}

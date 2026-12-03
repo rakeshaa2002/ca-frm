@@ -6,6 +6,9 @@ import { useApi, useDb, useRun, useSession, useToday } from '../../store/hooks.j
 import { Tile, Chip, Button, Modal, Field, Empty, Avatar, Seg, Updated } from '../../components/ui.jsx'
 import { can } from '../../domain/rbac.js'
 import * as H from '../../domain/hr.js'
+import { payrollFlags, report, activeStaff } from '../../domain/hrlife.js'
+import { Payments } from './Pay.jsx'
+import { ExportButton } from './parts.jsx'
 import { userName } from '../../state/selectors.js'
 import { utilization } from '../../domain/people.js'
 import { inr, inrShort } from '../../lib/format.js'
@@ -14,15 +17,17 @@ import { fmtDate, fmtShort, fmtDateTime, monthKey, fmtMonth, addMonths, monthSta
 export function Payroll() {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
   const runs = db.payrollRuns || []
-  const [sel, setSel] = useState(runs[0]?.id || null); const [rej, setRej] = useState(''); const [sal, setSal] = useState(null)
+  const [sel, setSel] = useState(runs[0]?.id || null); const [rej, setRej] = useState(''); const [adj, setAdj] = useState(null)
   const r = runs.find((x) => x.id === sel)
   const month = monthKey(today)
   const canPrep = can(user, 'payroll.manage')
-  const canApprove = user.role === 'partner' || can(user, 'payroll.manage')
-  if (!can(user, 'payroll.view') && user.role !== 'partner') return <Empty title="Payroll is restricted to HR, accounts and partners" />
+  const canApprove = can(user, 'payroll.manage')
+  const flags = r ? payrollFlags(db, r) : []
+  const articles = new Set((db.articles || []).filter((a) => a.status === 'active').map((a) => a.userId))
+  const salaried = activeStaff(db).filter((u) => db.salaries?.[u.id] && !articles.has(u.id))
   return (
     <div className="col gap-l">
-      <div className="row wrap"><span className="small muted grow">Monthly payroll with PF, ESI, professional tax and salary TDS. Approval posts one journal to the firm’s own books and releases payslips.</span>{canPrep && !runs.some((x) => x.month === month && x.status !== 'rejected') && <Button variant="primary" icon={Banknote} onClick={() => { const id = run(() => api.hr.preparePayroll(month), 'Payroll prepared — sent for approval'); if (id) setSel(id) }}>Prepare {fmtMonth(month)} payroll</Button>}</div>
+      <div className="row wrap"><span className="small muted grow">Monthly payroll with PF, ESI, professional tax and salary TDS. Approval posts one journal to the firm’s own books and releases payslips.</span>{canPrep && !runs.some((x) => x.month === month && x.status !== 'rejected') && <Button variant="primary" icon={Banknote} onClick={() => setAdj({})}>Prepare {fmtMonth(month)} payroll</Button>}</div>
       <div className="row wrap gap-s">{runs.map((x) => <button key={x.id} className={`chip ${x.id === sel ? 't-accent' : 't-neutral'}`} style={{ border: 0, cursor: 'pointer' }} onClick={() => setSel(x.id)}>{x.label} · {x.status}</button>)}</div>
       {!r ? <Empty icon={Banknote} title="No payroll runs yet" /> : <>
         <div className="grid g4">
@@ -33,14 +38,16 @@ export function Payroll() {
         </div>
         {r.status === 'submitted' && canApprove && <Tile><div className="row wrap"><span className="grow small">{r.preparedBy === user.id ? 'You prepared this run — another approver must sign it off (maker-checker).' : 'Check the register below, then approve to post the salary journal and release payslips.'}</span><input className="input" style={{ maxWidth: 260 }} placeholder="Reason (to return)" value={rej} onChange={(e) => setRej(e.target.value)} /><Button icon={X} onClick={() => run(() => api.hr.rejectPayroll(r.id, rej), 'Returned to HR')}>Return</Button><Button variant="primary" icon={Check} disabled={r.preparedBy === user.id} onClick={() => run(() => api.hr.approvePayroll(r.id), (n) => `Approved — posted as ${n}`)}>Approve & post</Button></div></Tile>}
         {r.note && <div className="callout small">Returned: {r.note}</div>}
-        <Tile title={`Payroll register — ${r.label}`} pad={false}><div className="table-wrap"><table className="table dense"><thead><tr><th>Employee</th><th className="amt">Basic</th><th className="amt">HRA</th><th className="amt">Special</th><th className="amt">OT</th><th className="amt">Incentive</th><th className="amt">LOP</th><th className="amt">Gross</th><th className="amt">PF</th><th className="amt">ESI</th><th className="amt">PT</th><th className="amt">TDS</th><th className="amt">Net</th><th /></tr></thead>
-          <tbody>{r.lines.map((l) => <tr key={l.userId}><td className="small"><b>{l.name}</b>{l.otHours ? <div className="tiny faint">{l.otHours} OT hrs · {l.lop} LOP days</div> : l.lop ? <div className="tiny faint">{l.lop} LOP days</div> : null}</td><td className="amt">{inr(l.earnings.basic)}</td><td className="amt">{inr(l.earnings.hra)}</td><td className="amt">{inr(l.earnings.special)}</td><td className="amt">{l.earnings.overtime ? inr(l.earnings.overtime) : '—'}</td><td className="amt">{l.earnings.incentive ? inr(l.earnings.incentive) : '—'}</td><td className="amt">{l.earnings.lopDeduction ? inr(l.earnings.lopDeduction) : '—'}</td><td className="amt"><b>{inr(l.gross)}</b></td><td className="amt">{inr(l.deductions.pf)}</td><td className="amt">{inr(l.deductions.esi)}</td><td className="amt">{inr(l.deductions.pt)}</td><td className="amt">{inr(l.deductions.tds)}</td><td className="amt"><b>{inr(l.net)}</b></td>
-            <td>{canPrep && <Button size="xs" onClick={() => setSal({ userId: l.userId, ...db.salaries[l.userId] })}>CTC</Button>}</td></tr>)}</tbody></table></div></Tile>
+        {flags.length > 0 && <Tile title={`Check before approving (${flags.length})`}>{flags.map((f) => <div key={f.userId} className="row sb small" style={{ padding: '3px 0' }}><b>{f.name}</b><span className="muted">{f.flags.join(' · ')}</span></div>)}</Tile>}
+        <Tile title={`Payroll register — ${r.label}`} action={<ExportButton name={`payroll-register-${r.month}`} data={report(db, 'payroll', r.month)} />} pad={false}><div className="table-wrap"><table className="table dense"><thead><tr><th>Employee</th><th className="amt">Basic</th><th className="amt">HRA</th><th className="amt">Special</th><th className="amt">OT</th><th className="amt">Incentive</th><th className="amt">LOP</th><th className="amt">Gross</th><th className="amt">PF</th><th className="amt">ESI</th><th className="amt">PT</th><th className="amt">TDS</th><th className="amt">Advance</th><th className="amt">Net</th></tr></thead>
+          <tbody>{r.lines.map((l) => <tr key={l.userId}><td className="small"><b>{l.name}</b>{l.otHours ? <div className="tiny faint">{l.otHours} OT hrs · {l.lop} LOP days</div> : l.lop ? <div className="tiny faint">{l.lop} LOP days</div> : null}</td><td className="amt">{inr(l.earnings.basic)}</td><td className="amt">{inr(l.earnings.hra)}</td><td className="amt">{inr(l.earnings.special)}</td><td className="amt">{l.earnings.overtime ? inr(l.earnings.overtime) : '—'}</td><td className="amt">{l.earnings.incentive ? inr(l.earnings.incentive) : '—'}</td><td className="amt">{l.earnings.lopDeduction ? inr(l.earnings.lopDeduction) : '—'}</td><td className="amt"><b>{inr(l.gross)}</b></td><td className="amt">{inr(l.deductions.pf)}</td><td className="amt">{inr(l.deductions.esi)}</td><td className="amt">{inr(l.deductions.pt)}</td><td className="amt">{inr(l.deductions.tds)}</td><td className="amt">{l.deductions.advance ? inr(l.deductions.advance) : '—'}</td><td className="amt"><b>{inr(l.net)}</b></td></tr>)}</tbody></table></div></Tile>
         <p className="tiny faint">Demo statutory values: PF 12% on basic up to ₹15,000; ESI 0.75% / 3.25% up to ₹21,000 gross; Karnataka PT ₹200 (₹300 in February); salary TDS projected under the new regime; overtime at 1.5× for eligible staff from attendance beyond 9 hours. Validate with the firm’s payroll advisor.</p>
       </>}
-      {sal && <Modal title={`Salary structure — ${userName(db, sal.userId)}`} onClose={() => setSal(null)} footer={<><Button onClick={() => setSal(null)}>Cancel</Button><Button variant="primary" onClick={() => { if (run(() => api.hr.setSalary(sal.userId, sal), 'Salary updated — applies to the next run')) setSal(null) }}>Save</Button></>}>
-        <div className="form-grid"><Field label="Annual CTC ₹"><input className="input num" value={sal.ctcAnnual} onChange={(e) => setSal({ ...sal, ctcAnnual: e.target.value })} /></Field><Field label="Basic % of CTC"><input className="input num" value={sal.basicPct} onChange={(e) => setSal({ ...sal, basicPct: e.target.value })} /></Field></div>
-        <div className="row mt"><label className="row small"><input type="checkbox" checked={sal.pf} onChange={(e) => setSal({ ...sal, pf: e.target.checked })} /> PF applicable</label><label className="row small"><input type="checkbox" checked={sal.otEligible} onChange={(e) => setSal({ ...sal, otEligible: e.target.checked })} /> Overtime eligible</label></div></Modal>}
+      {r && <Payments kind="payroll" run={r} />}
+      {adj && <Modal title={`Prepare ${fmtMonth(month)} payroll`} onClose={() => setAdj(null)} footer={<><Button onClick={() => setAdj(null)}>Cancel</Button><Button variant="primary" onClick={() => { const id = run(() => api.hr.preparePayroll(month, { incentives: adj }), 'Payroll prepared — sent for approval'); if (id) { setSel(id); setAdj(null) } }}>Prepare</Button></>}>
+        <div className="small muted mb">Add any bonus, incentive or arrears for this month. Leave the rest blank.</div>
+        {salaried.map((u) => <div key={u.id} className="row sb small" style={{ padding: '3px 0' }}><span>{u.name}</span><input className="input num" style={{ maxWidth: 130 }} aria-label={`Extra pay for ${u.name}`} value={adj[u.id] || ''} onChange={(e) => setAdj({ ...adj, [u.id]: e.target.value })} /></div>)}
+      </Modal>}
     </div>
   )
 }
@@ -50,14 +57,13 @@ export function Payslips() {
   const mine = (db.payrollRuns || []).filter((r) => r.status === 'approved').map((r) => ({ r, l: r.lines.find((x) => x.userId === user.id) })).filter((x) => x.l)
   const [open, setOpen] = useState(mine[0]?.r.id || null)
   const cur = mine.find((x) => x.r.id === open)
-  if (!db.salaries?.[user.id]) return <Empty title="No salary record for you" >Partners draw a profit share; payslips apply to salaried staff.</Empty>
   return (
     <div className="side-split">
       <Tile title="Payslips" pad={false}>{!mine.length ? <Empty title="No payslips released yet">They appear when payroll is approved.</Empty> : mine.map((x) => <button key={x.r.id} className="list-item click" style={{ width: '100%', border: 0, textAlign: 'left', background: x.r.id === open ? 'var(--accent-soft)' : 'transparent' }} onClick={() => setOpen(x.r.id)}><span className="grow small">{x.r.label}</span><b className="small num">{inr(x.l.net)}</b></button>)}</Tile>
       {cur ? <Tile title={`Payslip — ${cur.r.label}`} action={<Button size="xs" icon={Printer} onClick={() => window.print()}>Print</Button>}>
         <div className="row mb"><Avatar name={user.name} size={36} /><div><b>{user.name}</b><div className="tiny muted">{user.title} · {db.firm.name}</div></div><span className="grow" /><div className="tiny faint">{cur.l.workingDays} working days · {cur.l.lop} LOP</div></div>
         <div className="grid g2"><div>{Object.entries({ Basic: cur.l.earnings.basic, HRA: cur.l.earnings.hra, 'Special allowance': cur.l.earnings.special, Overtime: cur.l.earnings.overtime, Incentive: cur.l.earnings.incentive, 'Loss of pay': cur.l.earnings.lopDeduction }).filter(([, v]) => v).map(([k, v]) => <div key={k} className="row sb small"><span>{k}</span><span className="num">{inr(v)}</span></div>)}<div className="row sb small bold mt-s"><span>Gross</span><span className="num">{inr(cur.l.gross)}</span></div></div>
-          <div>{Object.entries({ 'Provident fund': cur.l.deductions.pf, ESI: cur.l.deductions.esi, 'Professional tax': cur.l.deductions.pt, 'Income tax (TDS)': cur.l.deductions.tds }).filter(([, v]) => v).map(([k, v]) => <div key={k} className="row sb small"><span>{k}</span><span className="num">{inr(v)}</span></div>)}<div className="row sb small bold mt-s"><span>Deductions</span><span className="num">{inr(cur.l.totalDeductions)}</span></div></div></div>
+          <div>{Object.entries({ 'Provident fund': cur.l.deductions.pf, ESI: cur.l.deductions.esi, 'Professional tax': cur.l.deductions.pt, 'Income tax (TDS)': cur.l.deductions.tds, 'Advance recovery': cur.l.deductions.advance }).filter(([, v]) => v).map(([k, v]) => <div key={k} className="row sb small"><span>{k}</span><span className="num">{inr(v)}</span></div>)}<div className="row sb small bold mt-s"><span>Deductions</span><span className="num">{inr(cur.l.totalDeductions)}</span></div></div></div>
         <div className="callout row sb mt"><b>Net pay</b><b className="num">{inr(cur.l.net)}</b></div>
         <div className="tiny faint mt-s">Employer contributions: PF {inr(cur.l.employer.pf)} · ESI {inr(cur.l.employer.esi)}. Computer-generated payslip.</div>
       </Tile> : <Empty title="Choose a payslip" />}

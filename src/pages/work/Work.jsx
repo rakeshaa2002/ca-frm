@@ -6,7 +6,7 @@ import { PageHeader, Tile, Chip, Button, IconButton, Seg, FilterChips, Updated, 
 import { TaskLine, CapacityHeatmap, useTaskAction } from '../../components/work.jsx'
 import { AllocationBoard } from '../home/ManagerDesk.jsx'
 import { visibleTasks, todayBuckets, BUCKETS, approvalsFor, entityName, userName, workYear, workState } from '../../state/selectors.js'
-import { WorkBoxes, WorkProgress, NextActions } from './WorkSummary.jsx'
+import { WorkBoxes } from './WorkSummary.jsx'
 import { KANBAN_COLUMNS, TASK_STATUS, canApproveTask, isOpen } from '../../domain/tasks.js'
 import { can, teamOf, visibleEntityIds, LEVELS } from '../../domain/rbac.js'
 import { TEMPLATES } from '../../data/templates.js'
@@ -363,10 +363,7 @@ export default function Work() {
         <>
           <WorkBoxes w={work} state={state} onPick={pickState} />
           {listToolbar}
-          <div className="cw-split">
-            <TasksTable key={`${state}|${filters.bucket}|${status}|${scope}`} rows={listRows} isApprover={isApprover} title={{ overdue: 'Overdue work', inprocess: 'Work in process', completed: 'Completed work', open: 'Open work' }[state] || (state ? 'All work' : 'Filtered work')} />
-            <div className="col gap-l"><WorkProgress w={work} /><NextActions db={db} w={work} /></div>
-          </div>
+          <TasksTable key={`${state}|${filters.bucket}|${status}|${scope}`} rows={listRows} isApprover={isApprover} title={{ overdue: 'Overdue work', inprocess: 'Work in process', completed: 'Completed work', open: 'Open work' }[state] || (state ? 'All work' : 'Filtered work')} />
         </>
       )}
       {view === 'kanban' && (

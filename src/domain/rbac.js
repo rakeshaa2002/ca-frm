@@ -9,19 +9,19 @@ const P = {
     'accounting.reopen', 'accounting.close', 'accounting.masters', 'accounting.firm_books',
     'documents.view', 'documents.request', 'documents.review', 'billing.view', 'billing.manage', 'extrawork.log', 'extrawork.approve',
     'people.view', 'people.manage', 'timesheet.approve', 'leave.approve', 'reports.view', 'reports.financial', 'settings.manage', 'settings.users',
-    'audit.view', 'handover.manage', 'support.grant', 'comms.view', 'knowledge.manage', 'payroll.view', 'payroll.manage', 'appraisal.manage', 'itr.edit', 'licence.manage', 'data.delete'],
+    'audit.view', 'handover.manage', 'support.grant', 'comms.view', 'knowledge.manage', 'payroll.view', 'payroll.manage', 'appraisal.manage', 'itr.edit', 'licence.manage', 'data.delete', 'esign.use', 'esign.manage'],
   ca: ['firm.dashboard', 'leads.view', 'clients.view', 'clients.reveal', 'vault.view', 'tasks.view_team', 'tasks.review', 'tasks.approve', 'tasks.file',
     'compliance.view', 'accounting.view', 'accounting.create', 'accounting.approve', 'accounting.post', 'accounting.reverse', 'accounting.lock',
-    'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'extrawork.approve', 'reports.view', 'audit.view', 'comms.view', 'itr.edit'],
+    'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'extrawork.approve', 'reports.view', 'audit.view', 'comms.view', 'itr.edit', 'esign.use'],
   manager: ['firm.dashboard', 'leads.view', 'leads.manage', 'leads.convert', 'clients.view', 'clients.reveal', 'vault.view', 'tasks.view_team', 'tasks.assign',
     'tasks.review', 'tasks.approve', 'tasks.file', 'tasks.archive', 'compliance.view', 'accounting.view', 'accounting.create', 'accounting.approve',
     'accounting.post', 'accounting.reverse', 'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'extrawork.approve',
-    'people.view', 'timesheet.approve', 'leave.approve', 'reports.view', 'handover.manage', 'comms.view', 'knowledge.manage', 'appraisal.manage', 'itr.edit'],
+    'people.view', 'timesheet.approve', 'leave.approve', 'reports.view', 'handover.manage', 'comms.view', 'knowledge.manage', 'appraisal.manage', 'itr.edit', 'esign.use'],
   senior: ['leads.view', 'clients.view', 'vault.view', 'tasks.view_own', 'tasks.review', 'tasks.file', 'compliance.view', 'accounting.view', 'accounting.create',
-    'accounting.approve', 'accounting.post', 'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'comms.view', 'itr.edit'],
+    'accounting.approve', 'accounting.post', 'documents.view', 'documents.request', 'documents.review', 'extrawork.log', 'comms.view', 'itr.edit', 'esign.use'],
   article: ['clients.view', 'tasks.view_own', 'tasks.file', 'compliance.view', 'accounting.view', 'accounting.create', 'documents.view', 'documents.request', 'extrawork.log', 'comms.view', 'itr.edit'],
   hr: ['people.view', 'people.manage', 'leave.approve', 'timesheet.approve', 'handover.manage', 'reports.view', 'settings.users', 'payroll.view', 'payroll.manage', 'appraisal.manage', 'knowledge.manage'],
-  admin: ['clients.view', 'leads.view', 'documents.view', 'documents.request', 'people.view', 'reports.view', 'settings.users', 'audit.view', 'comms.view', 'knowledge.manage', 'data.delete'],
+  admin: ['clients.view', 'leads.view', 'documents.view', 'documents.request', 'people.view', 'reports.view', 'settings.users', 'audit.view', 'comms.view', 'knowledge.manage', 'data.delete', 'esign.use'],
   billing: ['clients.view', 'billing.view', 'billing.manage', 'extrawork.view', 'accounting.view', 'accounting.create', 'accounting.firm_books', 'reports.view', 'reports.financial', 'payroll.view', 'comms.view'],
   client: ['portal.use'],
   support: ['support.console'],
@@ -48,7 +48,7 @@ export const ROLE_SCOPES = [
   ['none', 'Internal only (no clients)'],
 ]
 export const PARTNER_LOCKED_PERMS = ['settings.users', 'audit.view']
-export const PARTNER_ONLY_PERMS = ['settings.users', 'settings.manage', 'licence.manage', 'data.delete', 'accounting.firm_books']
+export const PARTNER_ONLY_PERMS = ['settings.users', 'settings.manage', 'licence.manage', 'data.delete', 'accounting.firm_books', 'esign.manage']
 export const ROLES = {}
 export const STAFF_ROLES = []
 export const ALL_PERMS = [...new Set(Object.values(BASE_ROLES).flatMap((r) => r.perms))].sort()

@@ -1,9 +1,11 @@
-// HRMS: salary structures, payroll run (maker-checker, posts to the FIRM's books), QR attendance,
+// HRMS: payroll run (maker-checker, posts to the FIRM's books), QR attendance,
 // appraisals and training completion.
 import { fail } from '../../domain/errors.js'
 import { requirePerm, can } from '../../domain/rbac.js'
 import * as H from '../../domain/hr.js'
 import * as L from '../../domain/ledger.js'
+import { statutoryDues } from '../../domain/hrlife.js'
+import { applyRevisions } from './hrlife.js'
 import { uid } from '../../lib/rng.js'
 import { monthEnd } from '../../lib/dates.js'
 
@@ -18,19 +20,6 @@ export function hrApi(ctx) {
     return a
   }
   return {
-    setSalary(actorId, userId, { ctcAnnual, pf = true, otEligible = false, basicPct = 0.4 }) {
-      return tx(actorId, 'payroll.salary', (d, u) => {
-        requirePerm(u, 'payroll.manage', 'set salary structures')
-        const t = user(d, userId)
-        if (t.id === u.id) fail('MAKER_CHECKER', 'You cannot set your own salary')
-        const ctc = Math.round(Number(ctcAnnual))
-        if (!(ctc >= 100000)) fail('VALIDATION', 'Annual CTC looks too low — enter the yearly amount in rupees')
-        d.salaries ||= {}
-        const before = d.salaries[userId] ? { ctcAnnual: d.salaries[userId].ctcAnnual } : null
-        d.salaries[userId] = { ...(d.salaries[userId] || {}), ctcAnnual: ctc, pf: !!pf, otEligible: !!otEligible, basicPct: Number(basicPct) || 0.4, hraPct: 0.5, revisedOn: today(), revisedBy: u.id }
-        return done(true, { target: { type: 'user', id: t.id, label: t.name }, summary: `Salary structure for ${t.name}: CTC ₹${ctc.toLocaleString('en-IN')}`, before, after: { ctcAnnual: ctc } })
-      })
-    },
     preparePayroll(actorId, month, { incentives = {} } = {}) {
       return tx(actorId, 'payroll.prepare', (d, u) => {
         requirePerm(u, 'payroll.manage', 'prepare payroll')
@@ -38,11 +27,12 @@ export function hrApi(ctx) {
         if (month > today().slice(0, 7)) fail('VALIDATION', 'Cannot run payroll for a future month')
         d.payrollRuns ||= []
         if (d.payrollRuns.some((r) => r.month === month && r.status !== 'rejected')) fail('DUPLICATE', 'Payroll for this month already exists')
+        applyRevisions(d, month)
         const run = H.runPayroll(d, month, incentives)
         if (!run.lines.length) fail('VALIDATION', 'No employees with a salary structure')
-        const r = { id: uid('pr'), month, label: run.label, lines: run.lines, totals: { gross: run.totals.gross * 100, net: run.totals.net * 100, pf: run.totals.pf * 100, esi: run.totals.esi * 100, pt: run.totals.pt * 100, tds: run.totals.tds * 100, employer: run.totals.employer * 100, ot: run.totals.ot * 100 }, status: 'submitted', preparedBy: u.id, preparedAt: now() }
+        const r = { id: uid('pr'), month, label: run.label, lines: run.lines, totals: { gross: run.totals.gross * 100, net: run.totals.net * 100, pf: run.totals.pf * 100, esi: run.totals.esi * 100, pt: run.totals.pt * 100, tds: run.totals.tds * 100, employer: run.totals.employer * 100, ot: run.totals.ot * 100, advance: run.totals.advance * 100 }, status: 'submitted', preparedBy: u.id, preparedAt: now() }
         d.payrollRuns.unshift(r)
-        notify(d, 'u_rajiv', { type: 'approval', title: `Payroll ${run.label} ready for approval`, body: `Net ₹${run.totals.net.toLocaleString('en-IN')} for ${run.lines.length} staff`, link: '/people/payroll' })
+        notify(d, 'u_rajiv', { type: 'approval', title: `Payroll ${run.label} ready for approval`, body: `Net ₹${run.totals.net.toLocaleString('en-IN')} for ${run.lines.length} staff`, link: '/people/pay/run' })
         return done(r.id, { target: { type: 'payroll', id: r.id, label: run.label }, summary: `Payroll prepared for ${run.label}: ${run.lines.length} staff, net ₹${run.totals.net.toLocaleString('en-IN')} — awaiting approval` })
       })
     },
@@ -58,12 +48,17 @@ export function hrApi(ctx) {
         const [pfp, esip, ptp, er] = PAY_LEDGERS.map(([c, n, g, t]) => ledger(d, eid, c, n, g, t))
         const tdsp = L.findTagged(d.books, eid, 'tds_payable')
         const T = r.totals
-        const lines = [{ accountId: sal.id, dr: T.gross, cr: 0, memo: 'Gross salaries' }, { accountId: er.id, dr: T.employer, cr: 0, memo: 'Employer PF & ESI' }, { accountId: salpay.id, dr: 0, cr: T.net }, { accountId: pfp.id, dr: 0, cr: T.pf }, { accountId: esip.id, dr: 0, cr: T.esi }, { accountId: ptp.id, dr: 0, cr: T.pt }, { accountId: tdsp.id, dr: 0, cr: T.tds, memo: '192 · salary TDS' }].filter((l) => l.dr || l.cr)
+        const lines = [{ accountId: sal.id, dr: T.gross, cr: 0, memo: 'Gross salaries' }, { accountId: er.id, dr: T.employer, cr: 0, memo: 'Employer PF & ESI' }, { accountId: salpay.id, dr: 0, cr: T.net }, { accountId: pfp.id, dr: 0, cr: T.pf }, { accountId: esip.id, dr: 0, cr: T.esi }, { accountId: ptp.id, dr: 0, cr: T.pt }, { accountId: tdsp.id, dr: 0, cr: T.tds, memo: '192 · salary TDS' }, { accountId: ledger(d, eid, 'staffadv', 'Salary advances to staff', 'loans_advances', 'staff_advance').id, dr: 0, cr: T.advance || 0, memo: 'Advance recovered' }].filter((l) => l.dr || l.cr)
         const fy = L.fyFor(d.books, eid, date) || fail('VALIDATION', 'Firm books have no open year for this month')
         if (fy.status === 'closed') fail('LOCKED_PERIOD', 'That financial year is closed')
         const j = L.createJournal(d.books, { entityId: eid, type: 'journal', date, ref: `PAY-${r.month}`, narration: `Salaries for ${r.label} (payroll run, ${r.lines.length} staff)`, lines, attachments: [], meta: { payrollRun: r.id } }, { by: r.preparedBy, now: now() })
         L.submitJournal(d.books, j.id, { by: r.preparedBy, now: now() }); L.approveJournal(d.books, j.id, { by: u.id, now: now() }); L.postJournal(d.books, j.id, { by: u.id, now: now() })
         r.status = 'approved'; r.approvedBy = u.id; r.approvedAt = now(); r.journalId = j.id
+        for (const l of r.lines) {
+          let left = l.deductions.advance || 0
+          for (const a of (d.advances || []).filter((x) => x.userId === l.userId)) { const take = Math.min(left, a.monthly, a.amount - a.recovered); a.recovered += take; left -= take }
+        }
+        d.statutory = [...statutoryDues(d, r), ...(d.statutory || []).filter((s) => s.month !== r.month)]
         for (const l of r.lines) notify(d, l.userId, { type: 'payslip', title: `Payslip for ${r.label} is ready`, body: `Net pay ₹${l.net.toLocaleString('en-IN')}`, link: '/people/payslips' })
         return done(j.number, { target: { type: 'payroll', id: r.id, label: r.label }, entityId: eid, summary: `Payroll ${r.label} approved and posted to the firm's books as ${j.number}; payslips released` })
       })

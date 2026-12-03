@@ -84,8 +84,8 @@ function CheckInForm({ onDone, modes = Object.keys(WORK_MODES), initialMode, all
       {needsReason && <div className="tiny muted">{userName(db, user.managerId || 'u_anitha')} will be asked to approve this.</div>}
       {mode !== 'office' && (coords ? <Chip tone="ok" dot>Location added</Chip> : <Button size="xs" icon={LocateFixed} disabled={locating} onClick={locate}>{locating ? 'Locating…' : 'Add my location (optional)'}</Button>)}
       <div className="row gap-s" style={{ width: '100%' }}>
-        {onCancel && <Button onClick={onCancel}>Back</Button>}
-        <Button variant="primary" className="grow" style={{ justifyContent: 'center' }} icon={LogIn} disabled={missing} onClick={submit}>Check In</Button>
+        {onCancel && <Button size="sm" onClick={onCancel}>Back</Button>}
+        <Button size="sm" variant="primary" className={onCancel ? 'grow' : ''} style={onCancel ? { justifyContent: 'center' } : undefined} icon={LogIn} disabled={missing} onClick={submit}>Check In</Button>
       </div>
     </div>
   )
@@ -102,7 +102,7 @@ export function CheckInPanel({ onDone }) {
       <div className="row" style={{ alignItems: 'baseline', gap: 8 }}><span className="big-num">{fmtDuration(worked)}</span><span className="small muted">{rec.out ? 'worked today' : 'so far today'}</span></div>
       <div className="small">In {fmtTime(rec.in)}{rec.out ? ` · Out ${fmtTime(rec.out)}` : ''}{rec.status === 'late' ? ' · late' : ''}</div>
       <div className="row wrap gap-s"><Chip tone={WORK_MODES[mode].tone}><Icon size={12} />{placeLabel(db, rec)}</Chip><ApprovalChip status={rec.approval} />{rec.location && <Chip>Location added</Chip>}</div>
-      {rec.out ? <div className="small row gap-s"><CircleCheck size={15} style={{ color: 'var(--ok)' }} />Done for today</div> : <Button variant="primary" className="wide" icon={LogOut} onClick={() => run(() => api.people.checkOut(), 'Checked out')}>Check out</Button>}
+      {rec.out ? <div className="small row gap-s"><CircleCheck size={15} style={{ color: 'var(--ok)' }} />Done for today</div> : <Button size="sm" variant="primary" icon={LogOut} onClick={() => run(() => api.people.checkOut(), 'Checked out')}>Check out</Button>}
     </div>
   )
 }

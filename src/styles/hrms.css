@@ -21,6 +21,7 @@
 .ci-mode:active { transform: scale(0.97); }
 .ci-mode.on { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, var(--surface-solid)); color: var(--text); }
 
+.myday-top { display: grid; grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.3fr); gap: 16px; align-items: start; }
 .week { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .week .day { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 10px 6px; border: 1px solid var(--line); border-radius: 12px; text-align: center; }
 .week .day.today { border-color: var(--accent); }
@@ -42,6 +43,7 @@ header.top .search-pill { flex-basis: 300px; }
   header.top .search-pill { min-width: 36px; padding-left: 9px; padding-right: 9px; }
   .top .btn[title="AI Practice Assistant"], .top .icon-btn[aria-label="Toggle theme"] { display: none; }
   .popover.ci-pop { position: fixed; top: 58px; left: 12px; right: 12px; width: auto; }
+  .myday-top { grid-template-columns: 1fr; }
   .week { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .who-group > .who-label { width: 100%; }
 }

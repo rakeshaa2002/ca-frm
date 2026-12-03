@@ -35,3 +35,17 @@ export function queryWait(q) {
 // One client's messages on one channel, oldest first. The client chat (portal) includes the WhatsApp messages. Query replies are also copied to the portal history;
 // they belong to their query, so they are left out here and never count as an answer to another message.
 export const channelMessages = (db, entityId, channel) => db.communications.filter((m) => m.entityId === entityId && (CHAT_CHANNELS.includes(channel) ? CHAT_CHANNELS.includes(m.channel) : m.channel === channel) && m.template !== 'query_reply').sort((a, b) => a.at - b.at)
+
+// How long each answered wait took: from the client's first unanswered message to our reply. For one client's
+// messages on one channel, oldest first. "No reply needed" and automatic messages are not counted.
+export function replyTimes(messages) {
+  const times = []
+  let since = null
+  for (let i = 0; i < messages.length; i++) {
+    const waiting = unanswered(messages.slice(0, i + 1))
+    if (waiting.length) { since ??= waiting[0].at; continue }
+    if (since != null && messages[i].direction !== 'in') times.push(messages[i].at - since)
+    since = null
+  }
+  return times
+}

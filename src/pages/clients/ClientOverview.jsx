@@ -1,72 +1,100 @@
-// Client overview: health, open work, upcoming compliance and pending documents at a glance; today's work with
-// who is assigned; the compliance snapshot; and fees & engagements. Identifiers and contacts are under Details.
+// Client overview: health, open work, upcoming compliance and pending documents; today's priorities; the compliance
+// snapshot; recent client activity; and fees & engagement. Service health detail and services are under Details.
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { HeartPulse, ListTodo, CalendarClock, FileWarning, ListChecks, ClipboardList } from 'lucide-react'
-import { useDb, useToday } from '../../store/hooks.js'
-import { Tile, Chip, Button, Empty } from '../../components/ui.jsx'
-import TaskTable from '../../components/TaskTable.jsx'
-import { clientWork } from '../../state/selectors.js'
+import { HeartPulse, Briefcase, CalendarClock, FileWarning, ListChecks, Layers, MessageSquare, Coins, FileUp, MessageCircle, Send, CalendarDays, IndianRupee } from 'lucide-react'
+import { useDb, useSession, useToday } from '../../store/hooks.js'
+import { Chip, Button, Empty, Avatar } from '../../components/ui.jsx'
+import { Bar } from '../../components/viz.jsx'
+import CountBox from '../../components/CountBox.jsx'
+import { dueText } from '../../components/TaskTable.jsx'
+import { clientWork, nextActionOf, userName, annualFee, invoiceRows, billingTotals } from '../../state/selectors.js'
 import { clientHealth, HEALTH_BAND } from '../../domain/practice.js'
 import { OB_LABEL } from '../../domain/compliance.js'
 import { OPEN_REQ } from '../../domain/documents.js'
-import { maskGstin } from '../../lib/format.js'
-import { fmtDate, fmtShort, addDays, diffDays } from '../../lib/dates.js'
-import { HealthCard } from './Client360.jsx'
-import Engagements from './Engagements.jsx'
+import { liveLetter } from '../../domain/agreements.js'
+import { can } from '../../domain/rbac.js'
+import { inr } from '../../lib/format.js'
+import { fmtDate, fmtShort, addDays, fyOf, timeAgo } from '../../lib/dates.js'
+import { Boxes, InfoBox, Panel, KeyLines } from './tabs/kit.jsx'
 
-const Head = ({ icon: I, children }) => <span className="row gap-s"><I size={15} />{children}</span>
-
-function Summary({ icon: I, label, value, sub, tone, onClick }) {
-  return (
-    <Tile onClick={onClick} className="co-sum">
-      <div className="row sb"><span className="small muted">{label}</span><I size={15} className="faint" /></div>
-      <div className="big-num" style={{ color: tone ? `var(--${tone})` : undefined }}>{value}</div>
-      <div className="tiny muted ellipsis">{sub}</div>
-    </Tile>
-  )
-}
-
-export default function ClientOverview({ entity, data, go, lead }) {
-  const { db } = useDb(); const today = useToday(); const nav = useNavigate()
+export default function ClientOverview({ entity, data, go }) {
+  const { db } = useDb(); const { user } = useSession(); const today = useToday(); const nav = useNavigate()
   const id = entity.id
   const h = useMemo(() => clientHealth(db, id, today), [db, id, today])
   const work = useMemo(() => clientWork(db, today, id), [db, id, today])
   const horizon = addDays(today, 30)
   const open = data.obs.filter((r) => r.state !== 'filed' && r.state !== 'na').sort((a, b) => a.due.localeCompare(b.due))
   const upcoming = open.filter((r) => r.due >= today && r.due <= horizon)
-  const overdue = open.filter((r) => r.overdue)
-  const filed = data.obs.filter((r) => r.state === 'filed')
+  const filed = data.obs.filter((r) => r.state === 'filed').sort((a, b) => b.due.localeCompare(a.due))
+  const snapshot = [...open, ...filed].slice(0, 5)
   const docs = data.reqs.filter((r) => OPEN_REQ.includes(r.status))
-  const oldest = docs.reduce((m, r) => Math.max(m, diffDays(today, r.requestedOn)), 0)
-  const weakest = [...h.factors].sort((a, b) => a.score - b.score)[0]
-  const snapshot = [...overdue, ...open.filter((r) => !r.overdue)].slice(0, 8)
+  const lateDocs = docs.filter((r) => r.dueDate < today).length
+
+  const activity = [
+    ...data.comms.filter((m) => m.template !== 'query_reply' && !m.call).slice(0, 8).map((m) => ({
+      id: m.id, at: m.at, icon: m.direction === 'in' ? MessageCircle : Send,
+      title: m.direction === 'in' ? 'Client message' : m.auto ? 'Automatic message' : `Message from ${userName(db, m.from)}`, text: m.subject || m.body,
+    })),
+    ...data.docs.map((d) => ({ d, v: d.versions.at(-1) })).filter((x) => x.v.byType === 'client').map(({ d, v }) => ({ id: d.id, at: v.at, icon: FileUp, title: 'Document uploaded', text: v.fileName })),
+  ].sort((a, b) => b.at - a.at).slice(0, 4)
+
+  const fy = fyOf(today)
+  const services = db.engagements.filter((g) => g.entityId === id && g.status === 'active')
+  const letter = liveLetter(db, id, fy.label)
+  const money = can(user, 'billing.view') ? billingTotals(invoiceRows(db, today).filter((r) => r.entityId === id && r.inv.date >= fy.start && r.inv.date <= fy.end)) : null
+
   return (
-    <div className="col gap-l">
-      <div className="grid g4">
-        <Summary icon={HeartPulse} label="Client health" value={<span className="row gap-s" style={{ alignItems: 'baseline' }}>{h.score}<Chip tone={HEALTH_BAND[h.band].tone} dot>{HEALTH_BAND[h.band].label}</Chip></span>} sub={weakest ? `Weakest: ${weakest.label.toLowerCase()}` : ''} onClick={() => document.getElementById('co-health')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} />
-        <Summary icon={ListTodo} label="Open work" value={work.rows.length} sub={`${work.counts.overdue} overdue · ${work.counts.approval} waiting approval`} tone={work.counts.overdue ? 'bad' : undefined} onClick={() => go('work')} />
-        <Summary icon={CalendarClock} label="Upcoming compliance" value={upcoming.length} sub={upcoming[0] ? `Next: ${upcoming[0].name} · ${fmtShort(upcoming[0].due)}` : 'Nothing due in 30 days'} onClick={() => go('compliance')} />
-        <Summary icon={FileWarning} label="Documents pending" value={docs.length} sub={docs.length ? `Oldest waiting ${oldest} day${oldest === 1 ? '' : 's'}` : 'Nothing pending'} tone={docs.length ? 'warn' : undefined} onClick={() => nav(`/documents?view=requests&status=open&entity=${id}`)} />
-      </div>
-      <div className="bento">
-        <div className="s8"><Tile title={<Head icon={ListChecks}>Today’s work</Head>} action={<Button size="xs" onClick={() => go('work')}>All work</Button>}>
-          <TaskTable db={db} data={work} showClient={false} showDate allLabel="All tasks" empty="No open tasks for this client." />
-        </Tile></div>
-        <div className="s4" id="co-health"><HealthCard entityId={id} /></div>
-        <div className="s6"><Tile title={<Head icon={ClipboardList}>Compliance snapshot</Head>} pad={false} action={<Button size="xs" onClick={() => go('compliance')}>Full calendar</Button>}>
-          <div className="row wrap gap-s" style={{ padding: '10px 14px 4px' }}><Chip tone={overdue.length ? 'bad' : 'ok'} dot>{overdue.length} overdue</Chip><Chip tone="warn">{upcoming.length} due in 30 days</Chip><Chip tone="ok">{filed.length} filed</Chip></div>
-          {!snapshot.length ? <Empty title="All filings done" /> : <div className="table-wrap"><table className="table dense">
+    <div className="cl-col">
+      <Boxes>
+        <InfoBox icon={HeartPulse} label="Client health" value={<span className="row gap-s wrap">{h.score}%<Chip tone={HEALTH_BAND[h.band].tone}>{HEALTH_BAND[h.band].label}</Chip></span>}><Bar value={h.score / 100} tone={HEALTH_BAND[h.band].tone} /></InfoBox>
+        <CountBox icon={Briefcase} label="Open work" value={work.rows.length} sub={`${work.counts.overdue} overdue · ${work.rows.length - work.counts.overdue} others`} onClick={() => go('work')} />
+        <CountBox icon={CalendarClock} label="Upcoming compliance" value={upcoming.length} sub={upcoming[0] ? `Next: ${upcoming[0].name} · ${fmtShort(upcoming[0].due)}` : 'Nothing due in 30 days'} onClick={() => go('compliance')} />
+        <CountBox icon={FileWarning} label="Pending documents" value={docs.length} sub={docs.length ? `${lateDocs} late · ${docs.length - lateDocs} not late` : 'Nothing pending'} onClick={() => go('documents')} />
+      </Boxes>
+
+      <div className="cl-two">
+        <Panel icon={ListChecks} title="Today’s priorities" action={<Button size="xs" onClick={() => go('work')}>View all work</Button>}>
+          {!work.rows.length && <Empty title="No open work" />}
+          {work.rows.slice(0, 4).map(({ task: t, days, ownerId }) => (
+            <button type="button" key={t.id} className="cl-item" onClick={() => nav(`/work/task/${t.id}`)}>
+              <span className="grow" style={{ minWidth: 0 }}><b className="small">{t.title}</b><span className="tiny muted ellipsis" style={{ display: 'block' }}>{nextActionOf(db, t)}</span></span>
+              <Chip tone={days < 0 ? 'bad' : days != null && days <= 3 ? 'warn' : 'neutral'}>{dueText(days)}</Chip>
+              <Avatar name={ownerId ? userName(db, ownerId) : '?'} size={26} title={ownerId ? userName(db, ownerId) : 'Unassigned'} />
+            </button>
+          ))}
+        </Panel>
+        <Panel icon={Layers} title="Compliance snapshot" pad={false} action={<Button size="xs" onClick={() => go('compliance')}>View calendar</Button>}>
+          {!snapshot.length ? <Empty title="No filings" /> : <div className="table-wrap"><table className="table dense">
             <thead><tr><th>Obligation</th><th>Period</th><th>Due date</th><th>Status</th></tr></thead>
             <tbody>{snapshot.map((r) => <tr key={r.id} className={r.task ? 'click' : ''} onClick={() => r.task && nav(`/work/task/${r.task.id}`)}>
-              <td className="small"><b>{r.name}</b>{r.gstin && <div className="tiny faint mono">{maskGstin(r.gstin)}</div>}</td>
-              <td className="small nowrap">{r.period.label}</td>
+              <td className="small"><b>{r.name}</b></td>
+              <td className="small">{r.period.label}</td>
               <td className="small nowrap">{fmtDate(r.due)}</td>
-              <td><Chip tone={r.overdue ? 'bad' : OB_LABEL[r.state]?.[1]} dot pulse={r.overdue}>{r.overdue ? 'Overdue' : OB_LABEL[r.state]?.[0]}</Chip></td>
+              <td><Chip tone={r.overdue ? 'bad' : OB_LABEL[r.state]?.[1]} dot>{r.overdue ? 'Overdue' : OB_LABEL[r.state]?.[0]}</Chip></td>
             </tr>)}</tbody>
           </table></div>}
-        </Tile></div>
-        <div className="s6"><Engagements entity={entity} lead={lead} /></div>
+        </Panel>
+
+        <Panel icon={MessageSquare} title="Client activity" action={<Button size="xs" onClick={() => go('comms')}>View all</Button>}>
+          {!activity.length && <Empty title="Nothing yet" />}
+          {activity.map((a) => (
+            <div key={a.id} className="cl-item">
+              <a.icon size={15} className="faint" style={{ flex: 'none' }} />
+              <span className="grow" style={{ minWidth: 0 }}><b className="small">{a.title}</b><span className="tiny muted ellipsis" style={{ display: 'block' }}>{a.text}</span></span>
+              <span className="tiny faint nowrap">{timeAgo(a.at)}</span>
+            </div>
+          ))}
+        </Panel>
+        <Panel icon={Coins} title="Fees & engagement" action={<Button size="xs" onClick={() => go('agreements')}>View agreement</Button>}>
+          {letter?.status === 'accepted' && <div className="mb-s"><Chip tone="ok" dot>Engagement accepted</Chip></div>}
+          <KeyLines lines={[
+            [CalendarDays, 'Engagement period', `${fmtDate(fy.start)} – ${fmtDate(fy.end)}`],
+            [IndianRupee, 'Annual fee', inr(services.reduce((s, g) => s + annualFee(g), 0))],
+            ...(money ? [[Coins, `Invoiced ${fy.label}`, inr(money.billed)], [Coins, 'Paid', inr(money.received)], [Coins, 'Outstanding', <b key="o" style={{ color: money.outstanding ? 'var(--bad)' : undefined }}>{inr(money.outstanding)}</b>]] : []),
+          ]} />
+          <div className="row wrap gap-s mt-s">{services.map((g) => <Chip key={g.id}>{g.name}</Chip>)}{!services.length && <span className="small muted">No active services</span>}</div>
+        </Panel>
       </div>
     </div>
   )

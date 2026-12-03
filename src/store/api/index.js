@@ -13,7 +13,9 @@ import { adminApi } from './admin.js'
 import { auditApi } from './audit.js'
 import { taxApi } from './tax.js'
 import { hrApi } from './hr.js'
+import { hrLifeApi } from './hrlife.js'
 import { practiceApi } from './practice.js'
+import { esignApi } from './esign.js'
 import { erpApi } from './erp.js'
 import { stockApi } from './stock.js'
 import { financeApi } from './finance.js'
@@ -26,7 +28,7 @@ export function createApi(store, opts = {}) {
   return {
     ctx,
     leads: leadsApi(ctx), work: workApi(ctx), docs: docsApi(ctx), clients: clientsApi(ctx),
-    accounting: accountingApi(ctx), erp: erpApi(ctx), stock: stockApi(ctx), finance: financeApi(ctx), billing: billingApi(ctx), people: peopleApi(ctx), audit: auditApi(ctx), tax: taxApi(ctx), hr: hrApi(ctx), practice: practiceApi(ctx),
+    accounting: accountingApi(ctx), erp: erpApi(ctx), stock: stockApi(ctx), finance: financeApi(ctx), billing: billingApi(ctx), people: peopleApi(ctx), audit: auditApi(ctx), tax: taxApi(ctx), hr: hrApi(ctx), hrlife: hrLifeApi(ctx), practice: practiceApi(ctx), esign: esignApi(ctx),
     admin, session: admin.session, notifications: admin.notifications, portal: admin.portal,
   }
 }

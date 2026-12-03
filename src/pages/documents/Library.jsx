@@ -34,17 +34,18 @@ function AddFolder({ onClose, onAdded }) {
   )
 }
 
-export default function Library({ entities, onOpen, onUpload }) {
+// `entity` locks the list to one client (the client page tab)
+export default function Library({ entities, onOpen, onUpload, entity }) {
   const { db } = useDb(); const { user } = useSession(); const today = useToday(); const api = useApi(); const run = useRun()
   const [sp, setSp] = useSearchParams()
   const [q, setQ] = useState(''); const [adding, setAdding] = useState(false); const [limit, setLimit] = useState(PAGE)
-  const f = { folder: sp.get('folder') || '', entity: sp.get('entity') || '', cat: sp.get('cat') || '', period: sp.get('period') || '' }
+  const f = { folder: sp.get('folder') || '', entity: entity || sp.get('entity') || '', cat: sp.get('cat') || '', period: sp.get('period') || '' }
   const [filtering, setFiltering] = useState(!!(f.cat || f.period))
   const asked = sp.get('show') || (sp.get('view') === 'expiry' ? 'expiring' : 'all') // old "Expiry alerts" links
   const show = BOXES.includes(asked) ? asked : 'all'
   const set = (patch) => { const n = new URLSearchParams(sp); n.delete('view'); n.set('show', show); for (const [k, v] of Object.entries(patch)) if (v) n.set(k, v); else n.delete(k); if (n.get('show') === 'all') n.delete('show'); setSp(n); setLimit(PAGE) }
 
-  const all = documentRows(db, user)
+  const all = documentRows(db, user).filter((r) => !entity || r.entityId === entity)
   const words = q.toLowerCase().split(/\s+/).filter(Boolean) // every word must match, in any column
   const matches = (r) => { const text = `${r.title} ${r.category} ${r.period} ${r.fileName} ${entityName(db, r.entityId)}`.toLowerCase(); return words.every((w) => text.includes(w)) }
   const filtered = all.filter((r) => (!f.entity || r.entityId === f.entity) && (!f.cat || r.category === f.cat) && (!f.period || r.period === f.period) && matches(r))
@@ -61,7 +62,7 @@ export default function Library({ entities, onOpen, onUpload }) {
   const used = new Set(db.documents.map((d) => d.folder))
   const categories = [...new Set(all.map((r) => r.category))].sort()
   const periods = [...new Set([...all].sort((a, b) => (b.at || 0) - (a.at || 0)).map((r) => r.period).filter(Boolean))]
-  const active = [f.entity, f.cat, f.period].filter(Boolean).length
+  const active = [!entity && f.entity, f.cat, f.period].filter(Boolean).length
   const folderRow = (name, value, count) => {
     const on = f.folder === value; const I = on ? FolderOpen : Folder
     return (
@@ -96,11 +97,11 @@ export default function Library({ entities, onOpen, onUpload }) {
             {can(user, 'documents.view') && <Button variant="primary" icon={Upload} onClick={() => onUpload({ entityId: f.entity, folder: f.folder })}>Upload file</Button>}
           </div>
           {filtering && <div className="row wrap">
-            <select className="select" style={{ width: 'auto' }} aria-label="Client" value={f.entity} onChange={(e) => set({ entity: e.target.value })}><option value="">All clients</option>{entities.map((e) => <option key={e.id} value={e.id}>{e.tradeName}</option>)}</select>
+            {!entity && <select className="select" style={{ width: 'auto' }} aria-label="Client" value={f.entity} onChange={(e) => set({ entity: e.target.value })}><option value="">All clients</option>{entities.map((e) => <option key={e.id} value={e.id}>{e.tradeName}</option>)}</select>}
             <select className="select" style={{ width: 'auto' }} aria-label="Category" value={f.cat} onChange={(e) => set({ cat: e.target.value })}><option value="">All categories</option>{categories.map((c) => <option key={c}>{c}</option>)}</select>
             <select className="select" style={{ width: 'auto' }} aria-label="Period" value={f.period} onChange={(e) => set({ period: e.target.value })}><option value="">All periods</option>{periods.map((p) => <option key={p}>{p}</option>)}</select>
           </div>}
-          {!filtering && <FilterChips filters={{ client: f.entity && entityName(db, f.entity), category: f.cat, period: f.period }} onClear={(k) => set({ [{ client: 'entity', category: 'cat', period: 'period' }[k]]: '' })} />}
+          {!filtering && <FilterChips filters={{ client: !entity && f.entity && entityName(db, f.entity), category: f.cat, period: f.period }} onClear={(k) => set({ [{ client: 'entity', category: 'cat', period: 'period' }[k]]: '' })} />}
           <Tile pad={false}>
             <div className="row sb wrap" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><b style={{ fontSize: 15 }} className="df-title">{[f.folder, heading].filter(Boolean).join(' · ') || 'All documents'} ({rows.length})</b>{rows.length > limit && <span className="small muted">showing first {limit}</span>}</div>
             {!rows.length ? <Empty icon={FileText} title="No documents here">{show === 'missing' ? 'Nothing is waiting from clients in this view.' : 'Try another folder, box or filter.'}</Empty> : (

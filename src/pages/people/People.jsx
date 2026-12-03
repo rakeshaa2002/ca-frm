@@ -6,10 +6,15 @@ import { PageHeader, Tile, Chip, Button, Field, Empty, Avatar, Confirm, Seg, Mod
 import MyDay from './MyDay.jsx'
 import Requests from './Requests.jsx'
 import { ApprovalChip } from '../../app/CheckInButton.jsx'
-import { WORK_MODES, placeLabel, hoursBetween, fmtDuration } from '../../domain/hrms.js'
+import { WORK_MODES, placeLabel, fmtDuration } from '../../domain/hrms.js'
 import { can } from '../../domain/rbac.js'
 import { userName } from '../../state/selectors.js'
-import { Payroll, Payslips } from './Hr.jsx'
+import Pay from './Pay.jsx'
+import Claims from './Claims.jsx'
+import Diary from './Diary.jsx'
+import Team, { MyProfile, canSeeTeam } from './Records.jsx'
+import More from './More.jsx'
+import { dayFacts, hrConfig } from '../../domain/hrlife.js'
 import { fmtDmy, fmtShort, fmtTime, fmtWeekday, addDays, isSunday } from '../../lib/dates.js'
 
 const staffOf = (db) => db.users.filter((u) => !['client', 'support'].includes(u.role))
@@ -33,13 +38,14 @@ function Attendance() {
   const month = mine.filter((a) => a.date.slice(0, 7) === today.slice(0, 7))
   const count = (fn) => month.filter(fn).length
   const approver = can(user, 'leave.approve')
+  const rules = hrConfig(db)
   const team = staffOf(db).filter((u) => u.active !== false && (user.role === 'partner' || user.role === 'hr' || u.managerId === user.id))
   const days = []; for (let d = addDays(today, -13); d <= today; d = addDays(d, 1)) if (!isSunday(d)) days.push(d)
   const tone = { present: 'var(--ok)', late: 'var(--warn)', leave: 'var(--info)', absent: 'var(--bad)' }
   return (
     <div className="col gap-l">
       <div className="grid g4">{[['Days present', count((a) => a.in)], ['Worked from home', count((a) => a.in && a.mode === 'wfh')], ['At client place', count((a) => a.in && a.mode === 'client')], ['Late', count((a) => a.status === 'late')]].map(([l, v]) => <div key={l} className="tile" style={{ padding: 14 }}><div className="big-num">{v}</div><div className="tiny muted">{l} this month</div></div>)}</div>
-      <Tile title="My attendance" action={<Button size="sm" icon={Wrench} onClick={() => nav('/people/leave?new=fix')}>Fix attendance</Button>} pad={false}><div className="table-wrap"><table className="table dense"><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th>Where</th><th>Status</th></tr></thead><tbody>{mine.slice(0, 24).map((a) => <tr key={a.id}><td className="small nowrap">{fmtWeekday(a.date)} {fmtShort(a.date)}</td><td className="small">{a.in ? fmtTime(a.in) : '—'}</td><td className="small">{a.out ? fmtTime(a.out) : a.in && a.date !== today ? <span style={{ color: 'var(--warn)' }}>missing</span> : '—'}</td><td className="small">{a.in && a.out ? fmtDuration(hoursBetween(a.in, a.out)) : '—'}</td><td className="small">{a.in ? <span className="row wrap gap-s"><Chip tone={WORK_MODES[a.mode || 'office'].tone} title={a.source}>{placeLabel(db, a)}</Chip>{a.approval && a.approval !== 'approved' && <ApprovalChip status={a.approval} />}</span> : '—'}</td><td><Chip tone={a.status === 'present' ? 'ok' : a.status === 'late' ? 'warn' : a.status === 'leave' ? 'info' : 'bad'}>{a.status}</Chip></td></tr>)}</tbody></table></div></Tile>
+      <Tile title="My attendance" action={<Button size="sm" icon={Wrench} onClick={() => nav('/people/leave?new=fix')}>Fix attendance</Button>} pad={false}><div className="table-wrap"><table className="table dense"><thead><tr><th>Date</th><th>In</th><th>Out</th><th>Hours</th><th>Where</th><th>Status</th></tr></thead><tbody>{mine.slice(0, 24).map((a) => <tr key={a.id}><td className="small nowrap">{fmtWeekday(a.date)} {fmtShort(a.date)}</td><td className="small">{a.in ? fmtTime(a.in) : '—'}</td><td className="small">{a.out ? fmtTime(a.out) : a.in && a.date !== today ? <span style={{ color: 'var(--warn)' }}>missing</span> : '—'}</td><td className="small nowrap">{a.in && a.out ? fmtDuration(dayFacts(a, rules).worked) : '—'}{a.breaks?.length ? <span className="tiny faint"> · {fmtDuration(dayFacts(a, rules).breaks)} break</span> : null}</td><td className="small">{a.in ? <span className="row wrap gap-s"><Chip tone={WORK_MODES[a.mode || 'office'].tone} title={a.source}>{placeLabel(db, a)}</Chip>{a.approval && a.approval !== 'approved' && <ApprovalChip status={a.approval} />}</span> : '—'}</td><td><span className="row wrap gap-s"><Chip tone={a.status === 'present' ? 'ok' : a.status === 'late' ? 'warn' : a.status === 'leave' ? 'info' : 'bad'}>{a.status}</Chip>{dayFacts(a, rules).early && <Chip tone="warn">left early</Chip>}{dayFacts(a, rules).halfDay && <Chip tone="warn">half day</Chip>}</span></td></tr>)}</tbody></table></div></Tile>
       {approver && team.length > 0 && (
         <Tile title="Team attendance — last 2 weeks" action={<span className="row wrap tiny faint">{Object.entries(tone).map(([k, c]) => <span key={k} className="row" style={{ gap: 4 }}><i style={{ width: 9, height: 9, borderRadius: 3, background: c, display: 'inline-block' }} />{k}</span>)}<span>H home · C client place</span></span>}>
           <div className="x-scroll"><div className="heat" style={{ minWidth: 520, gridTemplateColumns: `150px repeat(${days.length}, minmax(22px, 1fr))` }}>
@@ -48,18 +54,6 @@ function Attendance() {
           </div></div>
         </Tile>
       )}
-    </div>
-  )
-}
-
-/* ---------- Pay ---------- */
-function Pay({ view }) {
-  const { user } = useSession(); const nav = useNavigate()
-  const runs = can(user, 'payroll.view') || user.role === 'partner'
-  return (
-    <div className="col gap-l">
-      {runs && <div><Seg value={view} onChange={(v) => nav(`/people/${v}`)} options={[['payslips', 'My payslips'], ['payroll', 'Run payroll']]} /></div>}
-      {view === 'payroll' ? <Payroll /> : <Payslips />}
     </div>
   )
 }
@@ -240,30 +234,36 @@ function Assets() {
 }
 
 // [route, label, who can open it]
-const MAIN = [
+const TABS = [
   ['', 'My day', () => true],
   ['attendance', 'Attendance', () => true],
   ['leave', 'Leave & requests', () => true],
-  ['payslips', 'Pay', (u) => can(u, 'payslip.self')],
-  ['assets', 'Assets', () => true],
+  ['diary', 'Work diary', (u) => can(u, 'timesheet.self')],
+  ['pay', 'Pay', (u) => can(u, 'payslip.self')],
+  ['claims', 'Claims', () => true],
+  ['profile', 'My profile', () => true],
+  ['team', 'People', canSeeTeam],
+  ['more', 'More', () => true],
 ]
-const VIEWS = { '': MyDay, attendance: Attendance, leave: Requests, payslips: () => <Pay view="payslips" />, payroll: () => <Pay view="payroll" />, assets: Assets }
+// links stored in older notifications and seed data
+const MOVED = { payslips: '/people/pay', payroll: '/people/pay/run', assets: '/people/more/assets', performance: '/people/more/reviews', training: '/people/more/reviews', timesheets: '/people/diary', handover: '/people/team/exits', workload: '/people', qr: '/people' }
 
 export default function People() {
   const { user } = useSession()
-  const tab = (useParams()['*'] || '').split('/')[0]
-  if (['team', 'workload', 'timesheets', 'performance', 'training', 'qr', 'handover'].includes(tab)) return <Navigate to="/people" replace />
-  const main = MAIN.filter(([, , ok]) => ok(user))
-  const current = tab === 'payroll' ? 'payslips' : tab
-  const allowed = tab === 'payroll' ? can(user, 'payroll.view') || user.role === 'partner' : main.some(([k]) => k === tab)
-  const View = VIEWS[tab]
+  const [tab = '', view] = (useParams()['*'] || '').split('/')
+  if (MOVED[tab]) return <Navigate to={MOVED[tab]} replace />
+  const shown = TABS.filter(([, , ok]) => ok(user))
+  const body = {
+    '': <MyDay />, attendance: <Attendance />, leave: <Requests />, diary: <Diary />, pay: <Pay view={view || 'mine'} />,
+    claims: <Claims />, profile: <MyProfile />, team: <Team view={view} />, more: <More view={view} Assets={Assets} />,
+  }[tab]
   return (
     <>
-      <PageHeader title="HRMS" subtitle="Check in, attendance, leave, work from home and client visits, pay and assets." />
-      <div className="tabs mb">
-        {main.map(([k, label]) => <NavLink key={k} to={k ? `/people/${k}` : '/people'} end className={() => `tab ${current === k ? 'active' : ''}`}>{label}</NavLink>)}
+      <PageHeader title="HRMS" subtitle="Attendance, leave, work diary, pay, claims and people records." />
+      <div className="tabs mb x-scroll">
+        {shown.map(([k, label]) => <NavLink key={k} to={k ? `/people/${k}` : '/people'} end className={() => `tab ${tab === k ? 'active' : ''}`}>{label}</NavLink>)}
       </div>
-      <div className="page-enter" key={tab}>{allowed && View ? <View /> : <Empty title="Not available for your role" />}</div>
+      <div className="page-enter" key={tab}>{shown.some(([k]) => k === tab) ? body : <Empty title="Not available for your role" />}</div>
     </>
   )
 }

@@ -11,7 +11,7 @@ import { receivables, leakage, entityName, userName } from '../../state/selector
 import { inr, inrShort } from '../../lib/format.js'
 import { fmtShort, addDays, diffDays } from '../../lib/dates.js'
 
-function NewInvoice({ onClose, preset }) {
+export function NewInvoice({ onClose, preset }) {
   const { db } = useDb(); const api = useApi(); const run = useRun(); const today = useToday()
   const [entityId, setEntityId] = useState(preset?.entityId || db.entities[0].id)
   const [lines, setLines] = useState(preset?.lines || [{ desc: '', amount: '' }])
@@ -28,7 +28,7 @@ function NewInvoice({ onClose, preset }) {
     </Modal>
   )
 }
-function PaymentModal({ inv, onClose }) {
+export function PaymentModal({ inv, onClose }) {
   const { db } = useDb(); const api = useApi(); const run = useRun(); const today = useToday()
   const e = db.entities.find((x) => x.id === inv.entityId)
   const bal = invoiceBalance(inv)
