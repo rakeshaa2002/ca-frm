@@ -316,11 +316,11 @@ button.kpi:active { transform: translateY(0) scale(0.99); }
   background-position: right center;
   color: #fff;
 }
-/* "Launching soon" badge on the sign-in hero: glass pill, pulsing dot, shimmering gold text */
-.launch-soon { align-self: flex-start; display: inline-flex; color: #fff; font: inherit; cursor: pointer; align-items: center; gap: 10px; padding: 7px 16px 7px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(251, 211, 141, 0.45); box-shadow: 0 0 0 4px rgba(251, 211, 141, 0.06), 0 8px 28px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12); backdrop-filter: blur(8px); animation: launch-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.launch-dot { position: relative; width: 9px; height: 9px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 10px #fbbf24; }
-.launch-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #fbbf24; animation: launch-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
-.launch-label { font-size: 13px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; background: linear-gradient(90deg, #fde68a 0%, #fbbf24 30%, #fff7e0 50%, #fbbf24 70%, #fde68a 100%); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: launch-shine 3.2s linear infinite; }
+/* "Launching soon" badge on the sign-in hero: glass pill, pulsing dot, shimmering text in the firm colour */
+.launch-soon { align-self: flex-start; display: inline-flex; color: #fff; font: inherit; cursor: pointer; align-items: center; gap: 10px; padding: 7px 16px 7px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); border: 1px solid color-mix(in oklab, var(--accent) 70%, transparent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 12%, transparent), 0 8px 28px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12); backdrop-filter: blur(8px); animation: launch-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.launch-dot { position: relative; width: 9px; height: 9px; border-radius: 50%; background: color-mix(in oklab, var(--accent) 50%, #a7f3e4); box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 50%, #a7f3e4); }
+.launch-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: color-mix(in oklab, var(--accent) 50%, #a7f3e4); animation: launch-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+.launch-label { font-size: 13px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; background: linear-gradient(90deg, color-mix(in oklab, var(--accent) 70%, #a7f3e4) 0%, color-mix(in oklab, var(--accent) 50%, #a7f3e4) 30%, #ffffff 50%, color-mix(in oklab, var(--accent) 50%, #a7f3e4) 70%, color-mix(in oklab, var(--accent) 70%, #a7f3e4) 100%); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: launch-shine 3.2s linear infinite; }
 .launch-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.25); }
 .launch-sub { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; opacity: 0.85; }
 @keyframes launch-ping { 75%, 100% { transform: scale(2.6); opacity: 0; } }
@@ -328,22 +328,22 @@ button.kpi:active { transform: translateY(0) scale(0.99); }
 @keyframes launch-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 /* The big launch card over the sign-in page */
 .launch-overlay { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 20px; background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.55), rgba(2, 6, 23, 0.82)); backdrop-filter: blur(6px); animation: launch-fade 0.35s ease both; }
-.launch-card { position: relative; width: min(620px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; padding: 26px 34px 20px; border-radius: 24px; text-align: center; color: #fff; background: linear-gradient(160deg, #111a2e 0%, #0b1220 60%, #1a1408 100%); border: 1px solid rgba(251, 211, 141, 0.35); box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset, 0 0 60px rgba(251, 191, 36, 0.12); animation: launch-pop 0.55s cubic-bezier(0.2, 1.3, 0.3, 1) both; }
-.launch-glow { position: absolute; left: 50%; top: -160px; width: 520px; height: 360px; margin-left: -260px; background: radial-gradient(closest-side, rgba(251, 191, 36, 0.26), transparent); pointer-events: none; animation: launch-breathe 4s ease-in-out infinite; }
+.launch-card { position: relative; width: min(620px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; padding: 26px 34px 20px; border-radius: 24px; text-align: center; color: #fff; background: linear-gradient(160deg, #111a2e 0%, #0b1220 60%, color-mix(in oklab, var(--accent) 22%, #0b1220) 100%); border: 1px solid color-mix(in oklab, var(--accent) 55%, transparent); box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset, 0 0 60px color-mix(in oklab, var(--accent) 22%, transparent); animation: launch-pop 0.55s cubic-bezier(0.2, 1.3, 0.3, 1) both; }
+.launch-glow { position: absolute; left: 50%; top: -160px; width: 520px; height: 360px; margin-left: -260px; background: radial-gradient(closest-side, color-mix(in oklab, var(--accent) 45%, transparent), transparent); pointer-events: none; animation: launch-breathe 4s ease-in-out infinite; }
 .launch-close { position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; }
 .launch-close:hover { background: rgba(255, 255, 255, 0.16); }
-.launch-rocket { position: relative; width: 56px; height: 56px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: 20px; color: #1a1205; background: linear-gradient(135deg, #fde68a, #f59e0b); box-shadow: 0 10px 30px rgba(245, 158, 11, 0.45); animation: launch-float 3s ease-in-out infinite; }
+.launch-rocket { position: relative; width: 56px; height: 56px; margin: 0 auto 12px; display: grid; place-items: center; border-radius: 20px; color: #fff; background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 50%, #a7f3e4), var(--accent)); box-shadow: 0 10px 30px color-mix(in oklab, var(--accent) 55%, transparent); animation: launch-float 3s ease-in-out infinite; }
 .launch-soon.big { align-self: center; cursor: default; padding: 9px 20px 9px 15px; }
 .launch-soon.big .launch-label { font-size: 15px; letter-spacing: 2.4px; }
 .launch-card h2 { position: relative; margin: 14px 0 8px; font-size: 28px; line-height: 1.18; font-weight: 700; letter-spacing: -0.5px; }
 .launch-lead { position: relative; margin: 0 auto; max-width: 480px; font-size: 14.5px; line-height: 1.55; opacity: 0.8; }
 .launch-grid { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0; text-align: left; }
 .launch-item { display: flex; gap: 11px; align-items: flex-start; padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); transition: transform 0.2s, border-color 0.2s; }
-.launch-item:hover { transform: translateY(-2px); border-color: rgba(251, 211, 141, 0.4); }
+.launch-item:hover { transform: translateY(-2px); border-color: color-mix(in oklab, var(--accent) 60%, transparent); }
 .launch-item b { display: block; font-size: 13.5px; } .launch-item span span { display: block; font-size: 12px; opacity: 0.7; margin-top: 2px; }
-.launch-ic { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: #fbbf24; background: rgba(251, 191, 36, 0.12); }
-.launch-go { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 13px 28px; border: 0; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 700; color: #1a1205; cursor: pointer; background: linear-gradient(135deg, #fde68a, #f59e0b); box-shadow: 0 10px 28px rgba(245, 158, 11, 0.4); transition: transform 0.15s, box-shadow 0.15s; }
-.launch-go:hover { transform: translateY(-1px); box-shadow: 0 14px 34px rgba(245, 158, 11, 0.55); }
+.launch-ic { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: color-mix(in oklab, var(--accent) 50%, #a7f3e4); background: color-mix(in oklab, var(--accent) 22%, transparent); }
+.launch-go { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 13px 28px; border: 0; border-radius: 999px; font: inherit; font-size: 15px; font-weight: 700; color: #fff; cursor: pointer; background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 70%, #ffffff), var(--accent)); box-shadow: 0 10px 28px color-mix(in oklab, var(--accent) 45%, transparent); transition: transform 0.15s, box-shadow 0.15s; }
+.launch-go:hover { transform: translateY(-1px); box-shadow: 0 14px 34px color-mix(in oklab, var(--accent) 60%, transparent); }
 .launch-note { position: relative; margin-top: 10px; font-size: 11.5px; opacity: 0.55; }
 @keyframes launch-fade { from { opacity: 0; } }
 @keyframes launch-pop { from { opacity: 0; transform: translateY(24px) scale(0.92); } }
